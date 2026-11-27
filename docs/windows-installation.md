@@ -2,6 +2,8 @@
 
 Scientific Python 0.9.2 targets Windows 11 x86-64 with Windows PowerShell 5.1. Native acceptance of the integrated 0.9.2 installer is pending. See [platform limitations](known-limitations.md#platform-acceptance).
 
+The Unreleased defaults include ReportLab, pypdf and Jinja2. Install/update and menu D run the PDF and HTML checks for the selected packages. See [Scientific Reporting and Document Generation](scientific-reporting.md) for the physical Windows acceptance procedure.
+
 ## Optional USB camera test
 
 Select **U — USB Camera Test (optional)** or run `windows/07-TEST-USB-CAMERA.cmd`. The test uses DirectShow in the selected Home or Safe installation. Installation and ordinary validation can run without cameras. See [command-line selection, live preview and diagnostics](camera-testing.md).

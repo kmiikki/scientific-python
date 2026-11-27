@@ -1,8 +1,15 @@
-"""Pure package coverage/reporting for both runtime checkers; no package operations."""
+"""Shared package coverage and functional probes for the Science runtime checks."""
+import json
+import os
+from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 
 RELEASE_IMPORTS={'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly',
-                 'hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost'}
+                 'hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost',
+                 'reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2'}
 
 
 def package_name(spec):
@@ -27,6 +34,39 @@ def coverage(configuration,defaults,records,import_checks=()):
             'release_not_installed':sorted(release-installed),'user_extra_requests':sorted(required-release),
             'verified_imports':sorted(p for p,statuses in groups.items() if all(s=='PASS' for s in statuses)),
             'imports_not_checked':sorted(required-set(groups)),'import_checks':checks}
+
+
+def reporting_probe(requested):
+    """Run only formats covered by the active requests, in a clean Python process."""
+    requirements = {'pdf': {'reportlab', 'pypdf', 'matplotlib'}, 'html': {'jinja2', 'plotly'}}
+    details = {}
+    selected = []
+    for name, packages in requirements.items():
+        missing = packages - requested
+        if missing:
+            details[name] = {'status': 'SKIP', 'missing_requests': sorted(missing)}
+        else:
+            selected.append(name)
+    if not selected:
+        return {'status': 'SKIP', 'details': details}
+
+    script = Path(__file__).with_name('science_reporting.py')
+    try:
+        # The parent can remove partial files even if the child times out.
+        with tempfile.TemporaryDirectory(prefix='science-reporting-probe-') as temporary:
+            env = dict(os.environ, TMPDIR=temporary, TMP=temporary, TEMP=temporary)
+            child = subprocess.run([sys.executable, '-IB', str(script), '--checks', *selected],
+                                   env=env, capture_output=True, text=True, encoding='utf-8', timeout=90)
+        results = json.loads(child.stdout)
+        if set(results) != set(selected) or any(results[n]['status'] not in ('PASS', 'FAIL') for n in selected):
+            raise ValueError('Incomplete reporting result')
+        details.update(results)
+        failed = child.returncode != 0 or any(results[n]['status'] == 'FAIL' for n in selected)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        for name in selected:
+            details[name] = {'status': 'FAIL', 'reason': type(error).__name__}
+        failed = True
+    return {'status': 'FAIL' if failed else 'PASS', 'details': details}
 
 
 PYTORCH_REQUESTS = frozenset({'pytorch', 'pytorch-cpu', 'pytorch-gpu'})

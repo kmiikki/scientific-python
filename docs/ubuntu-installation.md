@@ -2,6 +2,8 @@
 
 Scientific Python 0.9.2 targets Ubuntu 24.04 LTS and 26.04 LTS on x86-64. The installer requires Bash, Ubuntu's system Python 3 and an ASCII account name. Graphical launchers require a supported desktop session. See the [native acceptance results](testing.md#v092-ubuntu-2404-lts-acceptance).
 
+See [Scientific Reporting and Document Generation](scientific-reporting.md) for the headless checks and the maintainer acceptance procedure.
+
 ## Optional USB camera test
 
 Select **U — USB Camera Test (optional)** or run `bash linux/07-test-usb-camera.sh`. Ubuntu uses V4L2 and supports explicit video nodes and persistent `by-id` paths. Installation and ordinary validation can run without cameras. See [camera selection, live preview and diagnostics](camera-testing.md).
@@ -48,7 +50,7 @@ For an existing Scientific Python installation, retain its root with **Existing*
 
 ## Review and install
 
-The installer creates or migrates the active JSON before package changes. A new configuration contains 42 direct requests. When an existing configuration omits release defaults, **1 — Install/update Scientific Python** can offer to append them with separate approval. The default answer is No. See [configuration and migration](configuration.md).
+The installer creates or migrates the active JSON before package changes. A new configuration contains 45 direct requests, including ReportLab, pypdf and Jinja2. When an existing configuration omits release defaults, **1 — Install/update Scientific Python** can offer to append them with separate approval. The default answer is No. See [configuration and migration](configuration.md).
 
 The installer identifies `envs/science` independently of root ownership. If an old environment lacks a receipt, the installer first checks its legacy evidence. A selected prefix with a recognized Micromamba executable, readable Conda history, coherent package records and Python and Spyder may also be adopted after explicit review. Adoption authorizes the in-place update of that prefix. Package changes have their own approval. Archived V3 request recovery still uses the verified history. Conflicting paths or missing configuration produce recovery instructions.
 

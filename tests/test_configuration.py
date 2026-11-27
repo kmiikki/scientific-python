@@ -35,13 +35,13 @@ class ConfigurationTests(unittest.TestCase):
                 if case['valid']:config.validate(config.read_json(path),ROOT/'linux')
                 else:
                     with self.assertRaises(config.ConfigError):config.validate(config.read_json(path),ROOT/'linux')
-    def test_42_approved_defaults_and_no_optional_packages(self):
+    def test_45_approved_defaults_and_no_optional_packages(self):
         value=config.defaults(ROOT/'linux');names={config.spec_name(x) for x in value['ScientificPackages']}
-        self.assertEqual(len(names),42)
-        self.assertTrue({'shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost'}<=names)
+        self.assertEqual(len(names),45)
+        self.assertTrue({'shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2'}<=names)
         self.assertFalse({'pytorch','torchvision','lightgbm','pingouin','simplecv'}&names)
         legacy=set(config.read_json(FIXTURES/'linux-legacy.json')['ScientificPackages'])
-        self.assertEqual(names, legacy | {'python','python_abi','spyder','apache-arrow-proc','opencv','ffmpeg','shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost'})
+        self.assertEqual(names, legacy | {'python','python_abi','spyder','apache-arrow-proc','opencv','ffmpeg','shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2'})
     def test_linux_migration_preserves_preferences_and_backup(self):
         legacy=config.read_json(FIXTURES/'linux-legacy.json')
         legacy['ScientificPackages'].remove('seaborn');legacy['ScientificPackages'].remove('numpy')
@@ -91,7 +91,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_clean_initialization(self):
         active=self.work/'config/science-release.json'
-        self.assertEqual(len(config.initialize(ROOT/'linux',root=self.work/'new-root',path=active)['ScientificPackages']),42)
+        self.assertEqual(len(config.initialize(ROOT/'linux',root=self.work/'new-root',path=active)['ScientificPackages']),45)
     def test_unknown_legacy_format_never_overwrites(self):
         source=self.work/'old.json';data=b'{"Python":"3.14"}';source.write_bytes(data)
         active=self.work/'config/science-release.json'
@@ -114,7 +114,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(active.read_bytes(),before)
     def test_immutable_script_and_schema_tamper(self):
         bundle=self.work/'bundle';shutil.copytree(ROOT/'linux',bundle/'linux');shutil.copytree(ROOT/'shared',bundle/'shared')
-        for name in ['linux/science-manager.py','shared/science-release.schema.json','linux/science-installer-release.json']:
+        for name in ['linux/science-manager.py','shared/science-release.schema.json','linux/science-installer-release.json','shared/science_reporting.py']:
             path=bundle/name;before=path.read_bytes();path.write_bytes(before+b' ')
             with self.assertRaisesRegex(ValueError,'SHA256 mismatch'):integrity.verify(bundle/'linux')
             path.write_bytes(before)
@@ -185,7 +185,7 @@ class ConfigurationTests(unittest.TestCase):
         common=copy/'windows/science-common.ps1';schema=copy/'shared/science-release.schema.json'
         marker=self.work/'MUST_NOT_RUN'
         env=dict(os.environ,XDG_CACHE_HOME=str(self.work/'cache'),XDG_CONFIG_HOME=str(self.work/'config'),XDG_DATA_HOME=str(self.work/'data'),LOCALAPPDATA=str(self.work/'local'))
-        for target in [common,schema]:
+        for target in [common,schema,copy/'shared/science_reporting.py']:
             with self.subTest(component=target.name):
                 original=target.read_bytes()
                 if target==common: target.write_bytes(original+("\n[IO.File]::WriteAllText('"+str(marker)+"','BAD')\n").encode())

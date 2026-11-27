@@ -125,6 +125,13 @@ def packages(prefix):
     return dict(probes, imports=len(modules), package_selection=tools.coverage(config,defaults,installed.values(),imports), versions={name: installed[name]['version'] for name in ['python','opencv','ffmpeg','spyder']})
 
 
+def reporting(prefix):
+    require(Path(sys.prefix).resolve() == prefix.resolve(), 'Wrong Python prefix for reporting')
+    manager = policy_manager()
+    names = {manager.spec_name(s) for s in manager.release()['ScientificPackages']}
+    return package_report_tools().reporting_probe(names)
+
+
 def video_capabilities(prefix):
     import cv2
     info = cv2.getBuildInformation()
@@ -255,7 +262,7 @@ def gui(prefix):
     return {'qt_matplotlib': True if figure is not None else 'SKIP: not requested', 'opencv_highgui_window': True, 'platform_forced': False}
 
 
-STAGES = {'identity': identity, 'packages': packages, 'video_capabilities': video_capabilities,
+STAGES = {'identity': identity, 'packages': packages, 'reporting': reporting, 'video_capabilities': video_capabilities,
           'videos': videos, 'kernel': kernel, 'gui': gui}
 
 
@@ -282,7 +289,7 @@ def run_checks(prefix, use_kernel=False, gui_auto=False):
     report = {'schema': 4, 'checks': {}, 'hardware_camera': {'status': 'SKIP', 'reason': 'No hardware access requested'}}
     report['external_tools'] = {name: bool(shutil.which(name)) for name in ['v4l2-ctl', 'udevadm', 'mkvmerge', 'fuser', 'lsusb', 'strace', 'xrandr']}
     report['external_tools']['gnu_time'] = Path('/usr/bin/time').is_file()
-    selected = ['identity', 'packages', 'video_capabilities', 'videos']
+    selected = ['identity', 'packages', 'reporting', 'video_capabilities', 'videos']
     if use_kernel:
         selected.append('kernel')
     startup = importlib.util.module_from_spec(startup_spec := importlib.util.spec_from_file_location('runtime_spyder_startup', BUNDLE / 'science_startup.py'))
@@ -298,7 +305,7 @@ def run_checks(prefix, use_kernel=False, gui_auto=False):
                 env.update(MPLCONFIGDIR=tmp, JUPYTER_CONFIG_DIR=tmp, IPYTHONDIR=tmp)
                 result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--prefix', str(prefix), '--stage', stage],
                                         env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                                        timeout=180 if stage in ['packages', 'kernel'] else 90)
+                                        timeout=180 if stage in ['packages', 'reporting', 'kernel'] else 90)
                 if result.stderr:
                     print('[' + stage + '] ' + result.stderr, file=sys.stderr, end='', flush=True)
                 if result.returncode and 'SCIENCE_RESULT=' not in result.stdout:
@@ -344,7 +351,8 @@ def main():
     args = parser.parse_args()
     if args.stage:
         try:
-            result = {'status': 'PASS', 'details': STAGES[args.stage](args.prefix)}
+            details = STAGES[args.stage](args.prefix)
+            result = details if args.stage == 'reporting' else {'status': 'PASS', 'details': details}
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             result = {'status': 'FAIL', 'error_type': type(exc).__name__, 'reason': str(exc)[:1000]}
@@ -353,7 +361,7 @@ def main():
                 except Exception:pass  # Invalid configuration is already reported as failure.
         print('SCIENCE_RESULT=' + json.dumps(result), flush=True)
         # All probes and kernel resources have been explicitly closed above.
-        os._exit(0 if result['status'] == 'PASS' else 1)
+        os._exit(0 if result['status'] in ('PASS', 'SKIP') else 1)
     report = run_checks(args.prefix, args.kernel, args.gui_auto)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

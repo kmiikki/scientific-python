@@ -37,7 +37,7 @@ if mode=='manager':
 elif mode=='runtime':
     runtime=load('runtime_from_kernel','science-runtime-check.py')
     manager=runtime.policy_manager()
-    assert len(manager.release()['ScientificPackages'])==42
+    assert len(manager.release()['ScientificPackages'])==45
     startup=load('startup_from_kernel','science_startup.py')
     assert pathlib.Path(startup.module('fonts_from_kernel','science_fontconfig.py').__file__).parent==support
 elif mode=='installer':

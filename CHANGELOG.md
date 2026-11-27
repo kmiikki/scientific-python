@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Draft release notes
+
+- Generate multipage PDF reports with ReportLab, inspect and merge them with pypdf, and render self-contained HTML reports with Jinja2 and Plotly. The default configuration for Ubuntu and Windows now contains 45 direct requests.
+- Existing installations offer the three reporting requests through the configuration review. Install/update and runtime diagnostics check the selected reporting formats with synthetic data.
+- The maintainer confirmed the Niobium update and accepted the PDF and HTML test results. Physical Windows 11 acceptance is pending. See [reporting verification and acceptance](docs/scientific-reporting.md).
+
 ## v0.9.2 development
 
 - Show a consistent platform heading on the main menu and installation screens. Show the Ubuntu Current / Target summary once before Micromamba validation.

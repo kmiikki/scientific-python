@@ -53,10 +53,10 @@ class ReleaseUpgradeTests(unittest.TestCase):
                     self.assertEqual(self.path.read_bytes(),before);self.assertEqual(self.path.stat().st_mtime_ns,stamp)
                 self.assertEqual(list(self.work.glob('.science-config-*')),[])
                 self.assertEqual(list(self.work.glob('*.legacy-*')),[])
-    def test_fresh_initialization_already_contains_42_and_needs_no_review(self):
+    def test_fresh_initialization_already_contains_45_and_needs_no_review(self):
         config.initialize(ROOT/'linux',path=self.path)
         value=config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:self.fail('Unexpected prompt'),lambda _:None)
-        self.assertEqual(len(value['ScientificPackages']),42)
+        self.assertEqual(len(value['ScientificPackages']),45)
     def test_invalid_config_fails_without_writing_or_prompting(self):
         for text in ['{bad}',json.dumps({'SchemaVersion':1,'Channels':['conda-forge'],'ScientificPackages':['numpy','numpy>=2']})]:
             self.path.write_text(text);before=self.path.read_bytes()
@@ -93,7 +93,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
         full=[{'name':config.spec_name(s)} for s in defaults['ScientificPackages']]
         self.assertEqual(report.coverage(defaults,defaults,full,checks)['status'],'FAIL')
         self.assertNotIn('shap',report.coverage(defaults,defaults,full,checks)['verified_imports'])
-        self.assertEqual(report.RELEASE_IMPORTS,{'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly','hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost'})
+        self.assertEqual(report.RELEASE_IMPORTS,{'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly','hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost','reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2'})
     def test_linux_failed_package_stage_includes_effective_and_release_coverage(self):
         value=self.value(CASES[1]);active=self.work/'config/scientific-python/science-release.json';active.parent.mkdir(parents=True);active.write_text(json.dumps(value))
         prefix=self.work/'root/envs/science';metadata=prefix/'conda-meta';metadata.mkdir(parents=True)
@@ -121,8 +121,44 @@ class ReleaseUpgradeTests(unittest.TestCase):
             value['ScientificPackages']+=['pywavelets>=1','shap'];active.write_text(json.dumps(value))
             runtime=load('windows_upgrade_runtime_included',ROOT/'windows/science-runtime-check.py')
             self.assertIn('pywt',runtime.IMPORTS);self.assertIn('shap',runtime.IMPORTS)
+    def test_reporting_selection_respects_direct_requests_and_child_failures(self):
+        requested = {'reportlab', 'pypdf', 'matplotlib', 'jinja2', 'plotly'}
+        with patch.object(report.subprocess, 'run') as child:
+            skipped = report.reporting_probe({'matplotlib', 'plotly'})
+            child.assert_not_called()
+            self.assertEqual(skipped['status'], 'SKIP')
+            self.assertEqual(skipped['details']['pdf']['missing_requests'], ['pypdf', 'reportlab'])
+            for omitted, enabled, skipped_format in [('plotly', 'pdf', 'html'), ('reportlab', 'html', 'pdf')]:
+                child.return_value = subprocess.CompletedProcess([], 0, json.dumps({enabled: {'status': 'PASS'}}))
+                result = report.reporting_probe(requested - {omitted})
+                self.assertEqual(child.call_args.args[0][-2:], ['--checks', enabled])
+                self.assertEqual(result['status'], 'PASS')
+                self.assertEqual(result['details'][skipped_format]['missing_requests'], [omitted])
+            child.return_value = subprocess.CompletedProcess([], 1, '{"pdf":{"status":"FAIL"},"html":{"status":"PASS"}}')
+            self.assertEqual(report.reporting_probe(requested)['status'], 'FAIL')
+            child.return_value = subprocess.CompletedProcess([], 0, '{"pdf":{"status":"PASS"}}')
+            self.assertEqual(report.reporting_probe(requested)['status'], 'FAIL')
+
+            def timeout(command, *, env, **kwargs):
+                (Path(env['TMPDIR']) / 'partial.pdf').touch()
+                raise subprocess.TimeoutExpired(command, 90)
+            child.side_effect = timeout
+            self.assertEqual(report.reporting_probe(requested)['status'], 'FAIL')
+            self.assertFalse(Path(child.call_args.kwargs['env']['TMPDIR']).exists())
+
+    def test_transitive_jinja2_is_still_offered_as_a_direct_request(self):
+        defaults = config.defaults(ROOT / 'linux')
+        value = dict(defaults, ScientificPackages=[s for s in defaults['ScientificPackages'] if s != 'jinja2'])
+        records = [{'name': config.spec_name(s)} for s in defaults['ScientificPackages']]
+        self.assertEqual(config.missing_release_packages(value, ROOT / 'linux'), ['jinja2'])
+        coverage = report.coverage(value, defaults, records)
+        self.assertEqual(coverage['release_not_requested'], ['jinja2'])
+        self.assertEqual(coverage['release_not_installed'], [])
+        self.assertNotIn('jinja2', coverage['verified_imports'])
+
     def test_approved_requests_reach_native_preflight_and_preserve_other_environment(self):
-        self.save(self.value(CASES[1]));config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:'yes',lambda _:None)
+        additions = CASES[1]['missing'] + ['reportlab', 'pypdf', 'jinja2']
+        self.save(self.value({'remove': additions}));config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:'yes',lambda _:None)
         manager=load('upgrade_native_manager',ROOT/'linux/science-manager.py')
         effective=dict(config.read_json(ROOT/'linux/science-installer-release.json'),**config.read_json(self.path))
         root=self.work/'native-root';other=root/'envs/research-extras/KEEP';other.parent.mkdir(parents=True);other.write_text('unchanged')
@@ -133,7 +169,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
             for name,value in [('guard_root',root),('guard_science',None),('read_state',{'managed_by':'test'}),('using_science',False),('locked',contextlib.nullcontext())]:
                 stack.enter_context(patch.object(manager,name,return_value=value))
             with self.assertRaises(Captured):manager.sync(root,effective,runner=runner,mm=self.work/'unused-mm')
-        for name in CASES[1]['missing']:self.assertIn(name,captured)
+        for name in additions:self.assertIn(name,captured)
         self.assertIn('--dry-run',captured);self.assertEqual(other.read_text(),'unchanged')
         def unsatisfiable(argv,**kwargs):return subprocess.CompletedProcess(argv,1,json.dumps({'success':False,'solver_problems':['fixture incompatibility']}),'fixture incompatibility')
         before=self.path.read_bytes()

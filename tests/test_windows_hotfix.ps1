@@ -20,8 +20,8 @@ function Load-Function {param([string]$Path,[string]$Name)
 }
 function Fixture-Config {
     $value=Get-ScienceDefaultConfiguration
-    $seven=@('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost')
-    $value.ScientificPackages=@($value.ScientificPackages|Where-Object {$seven -cnotcontains (Get-ScienceSpecName $_)}|ForEach-Object {if($_ -ceq 'numpy'){'numpy>=2,<3'}else{$_}})+@('pingouin')
+    $reporting=@('reportlab','pypdf','jinja2')
+    $value.ScientificPackages=@($value.ScientificPackages|Where-Object {$reporting -cnotcontains (Get-ScienceSpecName $_)}|ForEach-Object {if($_ -ceq 'numpy'){'numpy>=2,<3'}else{$_}})+@('pingouin')
     $value.Channels=@('conda-forge','my-lab')
     return $value
 }
@@ -55,10 +55,10 @@ foreach($answer in @('','no','yes')) {
         $actual=Update-ScienceReleasePackages -Path $path -Interactive $true -Reviewer $review
         Check ($context.Calls -eq 1);Check ($context.Prompt.EndsWith('[y/N]'))
         Check (($actual.Channels -join '|') -ceq ($value.Channels -join '|'))
-        Check (($actual.ScientificPackages[0..35] -join '|') -ceq ($value.ScientificPackages -join '|'))
+        Check ((($actual.ScientificPackages | Select-Object -First $value.ScientificPackages.Count) -join '|') -ceq ($value.ScientificPackages -join '|'))
         if($answer -ceq 'yes') {
-            Check ($actual.ScientificPackages.Count -eq 43)
-            Check (($actual.ScientificPackages[36..42] -join '|') -ceq 'shap|pywavelets|optuna|plotly|hypothesis|polars|xgboost')
+            Check ($actual.ScientificPackages.Count -eq ($value.ScientificPackages.Count + 3))
+            Check ((($actual.ScientificPackages | Select-Object -Skip $value.ScientificPackages.Count) -join '|') -ceq 'reportlab|pypdf|jinja2')
             $null=Update-ScienceReleasePackages -Path $path -Interactive $true -Reviewer {throw 'Unexpected repeated prompt'}
         }else{Check ((Get-FileHash $path).Hash -ceq $hash)}
     }

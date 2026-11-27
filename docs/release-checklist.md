@@ -2,6 +2,15 @@
 
 GitHub’s default branch, `main`, tracks the current development state. Work directly on local `main` and stage, review and commit in small, focused changes. Run relevant tests and preserve the installer’s transaction and ownership safety checks. Record known defects and pending platform acceptance.
 
+## Unreleased reporting acceptance
+
+1. Stage the implementation, tests, checksums and draft notes. The maintainer runs the staged installer and functional reporting checks on Niobium.
+2. After Niobium acceptance and explicit maintainer authorization, commit and push to `main`. Verify the remote commit, both installer trees, shared files and manifests. Keep the status **Unreleased**.
+3. On physical Windows 11, install from that GitHub source with Windows PowerShell 5.1. Verify Python 3.14, the three packages, functional PDF and HTML output and the platform regressions. Correct any failure and repeat the affected acceptance checks.
+4. After physical Linux and Windows acceptance and explicit release authorization, record the actual results, finalize the notes, create the tag and publish the GitHub Release. Verify the published artifacts and their SHA-256 checksums.
+
+The [reporting guide](scientific-reporting.md) gives the commands and the current verification scope.
+
 ## Development session
 
 Begin in the canonical checkout on `main` with a fast-forward-only update.

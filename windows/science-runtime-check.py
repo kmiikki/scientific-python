@@ -78,6 +78,7 @@ def checks(prefix=None, gui=False):
         try: result['versions'][name] = md.version(name if name != 'opencv' else 'opencv-python')
         except md.PackageNotFoundError: pass
     check('spyder_version', lambda: md.version('spyder') == RELEASE['Spyder'])
+    result['checks']['reporting'] = _package_report.reporting_probe(_names)
     records=package_records(prefix)
     torch_requests = _package_report.PYTORCH_REQUESTS & _names
     if torch_requests:
@@ -151,7 +152,8 @@ def checks(prefix=None, gui=False):
             finally: cv2.destroyAllWindows()
             return True
         check('highgui_window',window)
-    result['success']=all(v['status']=='PASS' for v in result['checks'].values())
+    result['success']=all(v['status'] == 'PASS' or (name == 'reporting' and v['status'] == 'SKIP')
+                          for name, v in result['checks'].items())
     return result
 
 if __name__=='__main__':

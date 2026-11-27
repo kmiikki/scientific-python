@@ -15,7 +15,7 @@ Original Windows V12-r2 and Linux V4-r5.2 reference installers, historical analy
 
 ## Configuration contract
 
-Active schema-v1 JSON has exactly `SchemaVersion`, `Channels` and `ScientificPackages`. It is stored in the persistent per-user configuration directory. The shared default contains 42 requests: 29 earlier scientific requests, six foundations and seven additions (SHAP, PyWavelets, Optuna, Plotly, Hypothesis, Polars, XGBoost). Windows adapts only the FFmpeg minimum from 9.0.2 to 9.0.1.
+Active schema-v1 JSON has exactly `SchemaVersion`, `Channels` and `ScientificPackages`. It is stored in the persistent per-user configuration directory. The shared default contains 45 requests, including six foundations and the explicit reporting packages ReportLab, pypdf and Jinja2. Windows adapts only the FFmpeg minimum from 9.0.2 to 9.0.1.
 
 Python validation and Windows's .NET/PowerShell validation enforce the same fixture contract. `StrictJson.cs` provides duplicate-key and strict syntax checks before PowerShell object conversion; no installed scientific Python is needed on Windows. Named MatchSpecs are screened locally and fully interpreted by Micromamba.
 
@@ -61,7 +61,7 @@ Ubuntu Science-only removal still checks the selected tree and approved launcher
 
 ## Release-default configuration additions
 
-After initialization/migration, interactive installers offer missing default requests by package identity. Accepted candidates use guarded atomic replacement; declined or non-interactive runs preserve the active JSON. Both runtime checkers load `shared/science_package_report.py` by file location for pure coverage reporting and the seven import aliases. It is included in immutable manifest completeness checks and installed support copies. This does not change the native transaction or introduce package ownership/removal. See [root cause and safety contract](release-package-upgrade.md).
+After initialization/migration, interactive installers offer missing default requests by package identity. Accepted candidates use guarded atomic replacement; declined or non-interactive runs preserve the active JSON. Both runtime checkers load `shared/science_package_report.py` by file location for pure coverage reporting and selected import checks. The shared reporting probe runs PDF and HTML checks in an isolated child of the selected Python. Both reporting modules are covered by the immutable manifests and copied into installed support. This does not change the native transaction or introduce package ownership/removal. See [root cause and safety contract](release-package-upgrade.md).
 
 ## Deferred work
 

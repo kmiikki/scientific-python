@@ -8,7 +8,7 @@
 
 Set up a scientific Python workspace with **Spyder, JupyterLab, numerical tools, machine learning, image processing and video support**. A guided menu checks your setup, resolves dependencies and asks you to approve the package changes.
 
-**v0.9.2 development.** Fresh installations offer a PyTorch choice. The installer reports progress from package approval through verification, and the removal menu separates Science, the Micromamba executable and the whole Micromamba directory. The [USB Camera Test](docs/camera-testing.md) is optional. See [known limitations](docs/known-limitations.md) before installing.
+**Unreleased.** The default environment includes PDF and offline HTML reporting. Fresh installations offer a PyTorch choice. The installer reports progress from package approval through verification, and the removal menu separates Science, the Micromamba executable and the whole Micromamba directory. The [USB Camera Test](docs/camera-testing.md) is optional. See [known limitations](docs/known-limitations.md) before installing.
 
 [Ubuntu guide](docs/ubuntu-installation.md) · [Windows guide](docs/windows-installation.md) · [Customize packages](docs/configuration.md) · [Development and releases](docs/release-checklist.md)
 
@@ -20,7 +20,7 @@ You do not need to learn Conda commands to use the installer. To customize the p
 
 ## ✨ Key Features
 
-- **A ready-made scientific workspace:** 42 direct package requests, plus their dependencies.
+- **A ready-made scientific workspace:** 45 direct package requests, plus their dependencies.
 - **Familiar development tools:** Spyder 6.1.8, IPython and JupyterLab.
 - **One editable package list:** your choices survive installer source updates.
 - **Reviewed package changes:** approved versions, builds and archive hashes are checked again before execution.
@@ -31,7 +31,7 @@ You do not need to learn Conda commands to use the installer. To customize the p
 
 | Platform | Target | Acceptance status |
 |---|---|---|
-| Ubuntu 24.04 LTS | x86-64, desktop session | v0.9.2 fresh installs and Science removal with and without CUDA PyTorch passed in native Ubuntu 24.04 LTS tests. GPU computation, camera and installation progress checks passed. |
+| Ubuntu 24.04 LTS | x86-64, desktop session | v0.9.2 fresh installs and Science removal with and without CUDA PyTorch passed in native Ubuntu 24.04 LTS tests. GPU computation, camera and installation progress checks passed. The maintainer accepted the Unreleased update and the PDF and HTML tests on Niobium. |
 | Ubuntu 26.04 LTS | x86-64, desktop session | Earlier fresh installation passed. Current update and legacy ownership acceptance pending. |
 | Windows 11 | x86-64, Windows PowerShell 5.1 | v0.9.2 PowerShell checks passed on Linux. Native integrated installer acceptance is pending. |
 
@@ -72,13 +72,16 @@ The usual environment location is `%USERPROFILE%\micromamba\envs\science`. An al
 |---|---|
 | 🔬 Scientific computing | NumPy, SciPy, SymPy, Numba, Pint, uncertainties |
 | 📊 Data analysis | pandas, Polars, Xarray, Statsmodels, PyArrow, HDF5 and NetCDF tools |
+| 📄 Scientific reporting | ReportLab, pypdf, Jinja2, Matplotlib PDF and self-contained Plotly HTML |
 | 📈 Visualization | Matplotlib, Seaborn, Plotly |
 | 🤖 Machine learning | scikit-learn, XGBoost, SHAP, Optuna |
 | 📷 Images and video | OpenCV, scikit-image, Pillow, ImageIO, PyWavelets, FFmpeg |
 | 🧪 Interactive development and testing | Spyder, JupyterLab, IPython, Hypothesis |
 | 📁 Files and instruments | openpyxl, XlsxWriter, pyserial, ExifRead, Shapely |
 
-The [complete default configuration](shared/science-release.default.json) contains all 42 direct requests. Windows uses an FFmpeg minimum of 9.0.1; Ubuntu uses 9.0.2. Additional dependencies are resolved automatically.
+The [complete default configuration](shared/science-release.default.json) contains all 45 direct requests. Windows uses an FFmpeg minimum of 9.0.1; Ubuntu uses 9.0.2. Additional dependencies are resolved automatically.
+
+See [Scientific Reporting and Document Generation](docs/scientific-reporting.md) for an example, the functional check and current acceptance results.
 
 A fresh installation defaults to **No PyTorch**. Choose [PyTorch CPU or NVIDIA CUDA](docs/configuration.md#optional-pytorch) there or use **O — Configure optional packages and install/update** to change an existing selection. Torchvision, LightGBM and Pingouin can also be requested.
 

@@ -1306,5 +1306,82 @@
     "track_features": "",
     "url": "https://conda.anaconda.org/conda-forge/noarch/seaborn-0.13.2-hd8ed1ab_3.conda",
     "version": "0.13.2"
+  },
+  {
+    "build": "pyh5ded981_0",
+    "build_number": 0,
+    "build_string": "pyh5ded981_0",
+    "channel": "conda-forge",
+    "constrains": [],
+    "depends": [
+      "python",
+      "charset-normalizer",
+      "python >=3.11,<4",
+      "pillow >=9",
+      "rlpycairo >=0.2.0,<1",
+      "freetype-py >=2.3.0,<2.4"
+    ],
+    "fn": "reportlab-5.1.2-pyh5ded981_0.conda",
+    "license": "BSD-3-Clause",
+    "md5": "692acb0c431b2c224a4d3d6db68c63d2",
+    "name": "reportlab",
+    "noarch": "python",
+    "sha256": "3f220601e1017cfb924c1636efaf8e8c18376eb5646fd75db5e667462f0e3d2f",
+    "size": 1760336,
+    "subdir": "noarch",
+    "timestamp": 1795662277,
+    "track_features": "",
+    "url": "https://conda.anaconda.org/conda-forge/noarch/reportlab-5.1.2-pyh5ded981_0.conda",
+    "version": "5.1.2"
+  },
+  {
+    "build": "pyh5ded981_0",
+    "build_number": 0,
+    "build_string": "pyh5ded981_0",
+    "channel": "conda-forge",
+    "constrains": [
+      "brotli-python >=1.2.0"
+    ],
+    "depends": [
+      "python",
+      "python >=3.11",
+      "typing_extensions >=4.0"
+    ],
+    "fn": "pypdf-7.2.0-pyh5ded981_0.conda",
+    "license": "BSD-3-Clause",
+    "md5": "ba702cebb281fe911da8fb23f1ae8981",
+    "name": "pypdf",
+    "noarch": "python",
+    "sha256": "29f3d7bcc47a4c3b3bfd38b9ffcd3833ceff7ee35edb31538b846686cbde5593",
+    "size": 351350,
+    "subdir": "noarch",
+    "timestamp": 1795711822,
+    "track_features": "",
+    "url": "https://conda.anaconda.org/conda-forge/noarch/pypdf-7.2.0-pyh5ded981_0.conda",
+    "version": "7.2.0"
+  },
+  {
+    "build": "pyhcf101f3_1",
+    "build_number": 1,
+    "build_string": "pyhcf101f3_1",
+    "channel": "conda-forge",
+    "constrains": [],
+    "depends": [
+      "python",
+      "python >=3.10",
+      "markupsafe >=2.0"
+    ],
+    "fn": "jinja2-3.1.6-pyhcf101f3_1.conda",
+    "license": "BSD-3-Clause",
+    "md5": "04558c96691bed63104678757beb4f8d",
+    "name": "jinja2",
+    "noarch": "python",
+    "sha256": "fc9ca7348a4f25fed2079f2153ecdcf5f9cf2a0bc36c4172420ca09e1849df7b",
+    "size": 120685,
+    "subdir": "noarch",
+    "timestamp": 1764517220,
+    "track_features": "",
+    "url": "https://conda.anaconda.org/conda-forge/noarch/jinja2-3.1.6-pyhcf101f3_1.conda",
+    "version": "3.1.6"
   }
 ]

@@ -68,7 +68,7 @@ function Get-ScienceConfigurationPath {
 function Get-ScienceDefaultConfiguration {
     $value=Read-ScienceJson (Join-Path (Get-ScienceSharedDirectory) 'science-release.default.json')
     $policy=Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
-    # A single common 42-request template; only the documented platform FFmpeg floor differs.
+    # One shared default template; only the documented platform FFmpeg floor differs.
     $value.ScientificPackages=@($value.ScientificPackages | ForEach-Object {
         if ((Get-ScienceSpecName $_) -eq 'ffmpeg') {"ffmpeg[version='>=$($policy.FFmpegMinimum),<10',build='gpl*']"} else {$_}
     })

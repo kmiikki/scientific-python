@@ -215,5 +215,78 @@
     "added": [
       "optuna"
     ]
+  },
+  {
+    "id": "reporting-approve",
+    "remove": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "interactive": true,
+    "answer": "yes",
+    "missing": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "added": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ]
+  },
+  {
+    "id": "reporting-default-no",
+    "remove": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "interactive": true,
+    "answer": "",
+    "missing": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "added": []
+  },
+  {
+    "id": "reporting-noninteractive",
+    "remove": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "interactive": false,
+    "answer": "yes",
+    "missing": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "added": []
+  },
+  {
+    "id": "reporting-preserves-user-constraints",
+    "remove": [
+      "reportlab",
+      "pypdf",
+      "jinja2"
+    ],
+    "append": [
+      "conda-forge::jinja2>=3",
+      "pypdf>=6",
+      "pingouin"
+    ],
+    "interactive": true,
+    "answer": "yes",
+    "missing": [
+      "reportlab"
+    ],
+    "added": [
+      "reportlab"
+    ]
   }
 ]

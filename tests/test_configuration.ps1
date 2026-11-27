@@ -31,11 +31,11 @@ try {
             if($case.valid){$null=Assert-ScienceConfiguration (Read-ScienceJson $path)}else{Expect-Failure {$null=Assert-ScienceConfiguration (Read-ScienceJson $path)}}
         }
     }
-    Test-Case '42-approved-defaults-no-optionals' {
+    Test-Case '45-approved-defaults-no-optionals' {
         $value=Get-ScienceDefaultConfiguration
-        Assert-True ($value.ScientificPackages.Count -eq 42)
+        Assert-True ($value.ScientificPackages.Count -eq 45)
         $names=@($value.ScientificPackages|ForEach-Object {Get-ScienceSpecName $_})
-        foreach($n in @('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost')){Assert-True ($names -ccontains $n)}
+        foreach($n in @('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2')){Assert-True ($names -ccontains $n)}
         foreach($n in @('pytorch','torchvision','lightgbm','pingouin','simplecv')){Assert-True ($names -cnotcontains $n)}
         Assert-True ($value.ScientificPackages -ccontains "ffmpeg[version='>=9.0.1,<10',build='gpl*']")
     }
@@ -52,7 +52,7 @@ try {
     Test-Case 'clean-windows-without-old-powershell' {
         $active=Join-Path $work 'clean/config/science-release.json'
         $value=Initialize-ScienceConfiguration -Path $active -Root (Join-Path $work 'clean/root')
-        Assert-True ($value.ScientificPackages.Count -eq 42)
+        Assert-True ($value.ScientificPackages.Count -eq 45)
         Assert-True (Test-Path -LiteralPath $active)
     }
     Test-Case 'legacy-json-and-source-preserve-preferences-backup-repeat' {
@@ -183,7 +183,7 @@ try {
             $specs=@(Get-SciencePackageSpecs)
             Assert-True ($specs -cnotcontains 'seaborn')
             Assert-True ($specs -ccontains 'pingouin')
-            Assert-True ($specs.Count -eq 42)
+            Assert-True ($specs.Count -eq 45)
         } finally {$env:LOCALAPPDATA=$oldLocal}
     }
     Test-Case 'windows-package-commit-requires-verified-layout' {
@@ -264,13 +264,13 @@ try {
         try {
             $env:LOCALAPPDATA=Join-Path $work 'upgrade-getter'
             $path=Get-ScienceConfigurationPath;$value=Initialize-ScienceConfiguration
-            $seven=@('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost')
-            $value.ScientificPackages=@($value.ScientificPackages|Where-Object {$seven -cnotcontains (Get-ScienceSpecName $_)});Put-Json $path $value
+            $additions=@('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2')
+            $value.ScientificPackages=@($value.ScientificPackages|Where-Object {$additions -cnotcontains (Get-ScienceSpecName $_)});Put-Json $path $value
             $null=Update-ScienceReleasePackages -Interactive $true -Reviewer {'yes'}
             . (Join-Path $root 'windows/science-release.ps1')
             $specs=@(Get-SciencePackageSpecs)
-            foreach($name in $seven){Assert-True ($specs -ccontains $name)}
-            Assert-True ($specs.Count -eq 42)
+            foreach($name in $additions){Assert-True ($specs -ccontains $name)}
+            Assert-True ($specs.Count -eq 45)
         }finally{$env:LOCALAPPDATA=$previousLocal}
     }
     Test-Case 'v0.9.2-release-preserves-saved-requests-and-layout-lineage' {

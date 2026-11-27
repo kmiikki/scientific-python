@@ -33,6 +33,7 @@ class DistributionTests(unittest.TestCase):
                     self.assertIsNone(archive.testzip())
                     self.assertIn(f'{name}/{platform}/{launcher}', archive.namelist())
                     self.assertIn(f'{name}/shared/science-camera.py', archive.namelist())
+                    self.assertIn(f'{name}/shared/science_reporting.py', archive.namelist())
                     if platform == 'windows':
                         self.assertIn(f'{name}/windows/10-remove-micromamba-executable.ps1', archive.namelist())
                     archive.extractall(temp)

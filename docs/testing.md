@@ -1,5 +1,9 @@
 # Testing and acceptance
 
+## Unreleased reporting
+
+See [Scientific Reporting and Document Generation](scientific-reporting.md) for the tested configurations, results and mandatory physical Linux and Windows acceptance.
+
 ## v0.9.2 Ubuntu 24.04 LTS acceptance
 
 These workflows passed in a native Ubuntu 24.04 LTS test on x86-64.
