@@ -47,7 +47,8 @@ if commit:
         sys.stderr.write('fixture native failure')
         sys.exit(fixture['exit_code'])
     for record in fixture['records']:
-        (prefix / 'conda-meta' / (record['name'] + '.json')).write_text(json.dumps(record))
+        filename = '{name}-{version}-{build}.json'.format(**record)
+        (prefix / 'conda-meta' / filename).write_text(json.dumps(dict(record, files=[])))
 """
 
 

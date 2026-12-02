@@ -1,8 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.9.3 – Unreleased
 
-### Draft release notes
+### Recovery and reliability
+
+- Check Ubuntu Conda records and owned payloads around native transactions. Isolate Python user-site packages during Micromamba execution.
+- Preserve update outcomes, collect diagnostics independently of the target and restore output streams even when finalization fails.
+- Add a preview, approved repair, verified payload backup and guarded restoration for a completed transaction with stale installed records.
+- Complete selected CUDA development profiles with platform-specific compiler dependencies. Verify an NVCC-built kernel and a separate PyTorch CUDA calculation.
+- Keep Micromamba as the default package manager and add a managed Conda fallback for CEP 46 CUDA solves and locked updates. Verify the driver and the least-capable GPU directly before using the fallback.
+- Use a prefix-local GCC 14.4 and glibc 2.39 sysroot for Linux CUDA 12.9 development. Keep the system toolchain and native Windows MSVC flow independent.
+- Default to OpenCV 5.1 Qt6. Offer changes to recognized earlier defaults during interactive configuration review and preserve customized requests.
+- Prefer a feasible general Update without version downgrades and show the plan before any package commit.
+- Verify and restore duplicate package records under Windows file and process guards. Diagnose a damaged prefix independently of its Python.
+
+### Removed or superseded behavior
+
+- Removed automatic broad user font-cache rebuilding on Spyder startup failure. The Linux cache command requires a reproducible native signature, a single demonstrated culprit, a verified backup and an explicitly approved SHA-256. Restoration of existing backups remains available.
+- Replaced the Ubuntu failure summary's strict record reread and unscoped log tee, and excluded Python user-site distributions from native package commands.
+
+### Reporting
 
 - Generate multipage PDF reports with ReportLab, inspect and merge them with pypdf, and render self-contained HTML reports with Jinja2 and Plotly. The default configuration for Ubuntu and Windows now contains 45 direct requests.
 - Existing installations offer the three reporting requests through the configuration review. Install/update and runtime diagnostics check the selected reporting formats with synthetic data.

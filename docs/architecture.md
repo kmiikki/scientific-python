@@ -53,6 +53,8 @@ The existing V4-r5.2 implementation remains: guarded roots/ownership, process ch
 
 Read-only review checked menu dispatch, JSON loading, immutable manifests, bootstrap verification, transaction identity checks, launcher creation and removal boundaries. Isolated tests cover the changed preview and existing configuration/safety boundaries. No production environment was altered to establish readiness.
 
+The 0.9.3 Ubuntu integrity reader uses host Python. The journal gates subsequent package work and the repair module reconciles a verified completed event under the existing process and ownership guards. See [recovery architecture and rollback](package-recovery.md).
+
 ## Progress and removal boundaries
 
 After package approval, Ubuntu and Windows start one monotonic clock for the entire package phase. Progress appears approximately every five seconds and distinguishes Micromamba from installer-side preparation, output processing and verification. The monitor stops on success or error. Ubuntu records progress lines in the installation log.
@@ -61,7 +63,9 @@ Ubuntu Science-only removal still checks the selected tree and approved launcher
 
 ## Release-default configuration additions
 
-After initialization/migration, interactive installers offer missing default requests by package identity. Accepted candidates use guarded atomic replacement; declined or non-interactive runs preserve the active JSON. Both runtime checkers load `shared/science_package_report.py` by file location for pure coverage reporting and selected import checks. The shared reporting probe runs PDF and HTML checks in an isolated child of the selected Python. Both reporting modules are covered by the immutable manifests and copied into installed support. This does not change the native transaction or introduce package ownership/removal. See [root cause and safety contract](release-package-upgrade.md).
+After initialization and migration, interactive installers offer missing requests by package identity and changed requests that exactly match a shipped historical default. Accepted candidates use guarded atomic replacement. Declined or non-interactive runs preserve the active JSON. Both runtime checkers load `shared/science_package_report.py` by file location for coverage reporting and selected import checks. The shared reporting probe runs PDF and HTML checks in an isolated child of the selected Python. Both reporting modules are covered by the immutable manifests and copied into installed support. See [release package upgrade safety](release-package-upgrade.md).
+
+Micromamba remains the primary transaction backend. For a CUDA solve blocked by missing CEP 46 support, the installer provisions a pinned Conda distribution and NVIDIA plugin under the selected root. The bridge checks hardware before each fallback command, verifies Conda action rows against channel metadata and hands the normalized plan to the existing review and transaction journal. For an existing prefix, the fallback resolves and applies the approved final identities offline using the isolated local channel. An offline plan that differs from either approved action set stops before mutation. Fresh installs can link the complete approved archive set through Micromamba. Diagnostics reads only the lifecycle state and tool versions.
 
 ## Deferred work
 

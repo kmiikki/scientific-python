@@ -1,5 +1,7 @@
 # Known limitations
 
+See [recovery applicability](recovery-platforms.md) for the 0.9.3 incident, native Windows verification requirements and the Raspberry Pi OS Trixie comparison. Recovery can refuse an ambiguous or unsigned-off transaction. In that case preserve the prefix and its validated backups before planning an independent rebuild.
+
 ## Platform acceptance
 
 On Ubuntu 24.04 LTS, v0.9.2 passed fresh installation and Science removal with and without CUDA PyTorch. NVIDIA CUDA GPU computation, USB camera testing and the native progress test also passed. Earlier Ubuntu update, Spyder, IPython and media results are recorded separately. See [current acceptance](testing.md#v092-ubuntu-2404-lts-acceptance) and [v0.9.0 evidence](testing.md#v090-ubuntu-2404-lts-acceptance).
@@ -17,16 +19,16 @@ Camera acceptance applies to the tested devices and backends. DirectShow display
 ## Configuration and updates
 
 - Six foundation requests must remain compatible with the qualified release policy.
-- Missing defaults are offered only in an interactive terminal, default No; declined differences can be offered again. No unattended config-addition flag is included.
+- Missing defaults and recognized historical defaults are offered only in an interactive terminal with default No. Declined changes can be offered again.
 - There is one active per-user configuration per platform, not independent root profiles.
 - Removing a request does not automatically uninstall its package. No Synchronize, package ownership or pending-retirement feature is included.
 - Legacy native package-history restrictions may produce a solver conflict. Such conflicts stop; they are not bypassed by guessing old user intent.
-- PyTorch selection is available during fresh installation, through **O — Configure optional packages and install/update**, or in the active JSON. The Ubuntu 24.04 LTS GPU result covers the tested build, GPU and driver. NVIDIA CUDA 13 minor-version compatibility may allow a newer runtime than the driver's reported CUDA minor version. Newer driver features and PTX JIT can still require a driver upgrade. GPU acceptance on Windows 11 and Ubuntu 26.04 remains pending. [NVIDIA CUDA compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
+- PyTorch selection is available during fresh installation, through **O — Configure optional packages and install/update**, or in the active JSON. The Ubuntu 24.04 LTS GPU result covers the tested build, GPU and driver. NVIDIA CUDA 13 minor-version compatibility may allow a newer runtime than the driver's reported CUDA minor version. Newer driver features and PTX JIT can still require a driver upgrade. On the upgraded Ubuntu 26.04 workstation the CUDA 13.2 NVCC-built kernel and synchronized PyTorch CUDA calculation passed on an RTX 5060 Ti. Physical Windows 11 GPU acceptance remains pending. [NVIDIA CUDA compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
 - Bleach/tinycss2 selection depends on the full solver result and upstream metadata. There is no new permanent Bleach or tinycss2 pin.
 
 ## Transaction boundaries
 
-Approval binds the package identities and native inputs. A different native preflight/commit is rejected; there is no silent fallback to another online solution. The frozen update uses Micromamba's own solver against a local universe containing only the approved final identities.
+Approval binds the package identities and native inputs. A different native preflight or commit is rejected. Frozen updates use a local channel containing only the approved final identities. The installer uses a verified native or fallback backend before approval and documents the chosen backend in the CUDA plan.
 
 This does not provide an atomic filesystem transaction or guaranteed automatic rollback. If native linking fails after commit starts, the environment can need repair. Earlier explicitly approved missing-file repairs may already have completed if a later main update is cancelled.
 

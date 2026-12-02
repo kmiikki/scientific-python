@@ -28,11 +28,54 @@ class ReleaseUpgradeTests(unittest.TestCase):
     def tearDown(self):self.temp.cleanup()
     def save(self,value):
         self.path.write_bytes(('\ufeff'+json.dumps(value,separators=(',',':'))+'\n').encode())
+    def test_changed_default_requires_approval_and_preserves_custom_request(self):
+        old="opencv[version='>=5.0.0,<6',build='qt6*']"
+        new="opencv[version='>=5.1.0,<6',build='qt6*']"
+        original=config.defaults(ROOT/'linux')
+        original['ScientificPackages']=[old if s==new else s for s in original['ScientificPackages']]
+        self.save(original)
+        before=self.path.read_bytes()
+        for interactive,answer in ((False,'yes'),(True,'no')):
+            config.offer_release_packages(ROOT/'linux',self.path,interactive,lambda _:answer,lambda _:None)
+            self.assertEqual(self.path.read_bytes(),before)
+        result=config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:'yes',lambda _:None)
+        self.assertIn(new,result['ScientificPackages'])
+        custom="conda-forge::opencv[version='>=5.0.0,<6',build='qt6*']"
+        original['ScientificPackages']=[custom if s==old else s for s in original['ScientificPackages']]
+        self.save(original)
+        config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:self.fail('Custom request was proposed'))
+        self.assertIn(custom,config.read_json(self.path)['ScientificPackages'])
     def value(self,case):
         value=config.defaults(ROOT/'linux')
         value['ScientificPackages']=[case.get('replace',{}).get(config.spec_name(s),s) for s in value['ScientificPackages'] if config.spec_name(s) not in case['remove']]+case.get('append',[])
         if 'channels' in case:value['Channels']=case['channels']
         return value
+    def test_pywavelets_import_is_attributed_to_the_requested_conda_package(self):
+        requests = config.defaults(ROOT / 'linux')
+        requests['ScientificPackages'] = ['pywavelets']
+        runtime = load('alias_runtime', ROOT / 'linux/science-runtime-check.py')
+        records = {name: {'name': name, 'version': '1.0'}
+                   for name in ('python', 'opencv', 'ffmpeg', 'spyder', 'pywavelets')}
+        with patch.object(runtime, 'policy_manager') as policy, patch.object(runtime, 'metadata', return_value=records):
+            manager = policy.return_value
+            manager.release.return_value = requests
+            manager.science_config.defaults.return_value = requests
+            manager.spec_name.side_effect = config.spec_name
+            with patch.object(runtime.importlib, 'import_module') as imported, patch.object(runtime.sys, 'version_info', (3, 14)):
+                result = runtime.packages(self.work)
+            imported.assert_called_once_with('pywt')
+            coverage = result['package_selection']
+            self.assertEqual(coverage['verified_imports'], ['pywavelets'])
+            self.assertEqual(coverage['imports_not_checked'], [])
+
+        user = self.work / 'ScientificPython/science-release.json'
+        user.parent.mkdir()
+        user.write_text(json.dumps(requests))
+        with patch.dict(os.environ, {'LOCALAPPDATA': str(self.work)}):
+            windows = load('windows_alias_runtime', ROOT / 'windows/science-runtime-check.py')
+        self.assertIn('pywt', windows.IMPORTS)
+        self.assertEqual(windows._aliases['pywt'], 'pywavelets')
+
     def test_shared_approval_decline_identity_and_idempotence_cases(self):
         for case in CASES:
             with self.subTest(case=case['id']):

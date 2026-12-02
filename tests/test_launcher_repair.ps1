@@ -49,7 +49,7 @@ foreach($mode in @('approved','repeat','check-only','reject','default-no','nonin
             $records += [pscustomobject]@{name=$entry[0];version=$entry[1];build=$entry[2];subdir='win-64';sha256=('a'*64)}
         }
         for($i=$records.Count;$i -lt 490;$i++){$records += [pscustomobject]@{name=('fixture-dep-'+$i);version='1.0';build='0';subdir='noarch';sha256=('b'*64)}}
-        foreach($r in $records){Put-Json (Join-Path $layout.Science ('conda-meta/'+$r.name+'.json')) $r}
+        foreach($r in $records){Put-Json (Join-Path $layout.Science ('conda-meta/'+(Get-ScienceRecordFilename $r))) $r}
         $config=Join-Path $dir 'config.json';Put-Json $config @{fixture='unchanged user configuration'}
         $transaction=Join-Path $layout.Tmp ('science-transaction-'+[Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($transaction)
         $lock=Join-Path $transaction 'approved-lock.json';Put-Json $lock @{prefix=$layout.Science;config_sha256=(Digest $config);executable_sha256=(Digest $layout.Micromamba);after=$records}
@@ -82,7 +82,7 @@ function Invoke-ScienceNative {[IO.File]::WriteAllText($script:RepairFixture.Nat
         }
         $rows=@();foreach($line in $manifest){$name=($line -split '  ',2)[1];$rows += (Digest (Join-Path $bundle $name))+'  '+$name}
         Put-Text (Join-Path $bundle 'SHA256SUMS.txt') ($rows -join "`r`n")
-        if($mode -ceq 'wrong-identities'){Put-Json (Join-Path $layout.Science 'conda-meta/python.json') @{name='python';version='3.14.1';build='0';subdir='win-64';sha256=('c'*64)}}
+        if($mode -ceq 'wrong-identities'){Put-Json (Join-Path $layout.Science 'conda-meta/python-3.14.1-0.json') @{name='python';version='3.14.1';build='0';subdir='win-64';sha256=('c'*64)}}
         if($mode -ceq 'wrong-config'){[IO.File]::AppendAllText($config,' ')}
         if($mode -ceq 'wrong-executable'){[IO.File]::AppendAllText($layout.Micromamba,' ')}
         if($mode -ceq 'foreign-shortcut'){

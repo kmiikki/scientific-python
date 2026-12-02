@@ -29,10 +29,12 @@ function Write-Config {param([string]$Path,$Value);[IO.File]::WriteAllText($Path
 Case 'production-solve-arguments-remain-separate-strings' {
     $Layout=[pscustomobject]@{Root=$work;Science=(Join-Path $work 'envs/science');Pkgs=$work;Tmp=$work;Micromamba='mock-only'}
     $effective=Fixture-Config;$Packages=$effective.ScientificPackages;$floors=@{opencv='5.0.0';ffmpeg='9.0.2'};$verb='update';$isInstalled=$true
-    $body=Load-Function (Join-Path $root 'windows/science-update.ps1') 'Invoke-ScienceEnvironmentSync'
-    $assignments=$body.Ast.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$arguments'},$true)
-    Check ($assignments.Count -eq 3) 'Missing actual production argument statements'
-    foreach($statement in $assignments){. ([scriptblock]::Create($statement.Extent.Text))}
+    $arguments=@(Get-ScienceSolveArguments $Layout $effective $Packages $floors $verb)
+    $complete=@(Get-ScienceSolveArguments $Layout $effective ($Packages+@('cuda-nvcc')) $floors 'install')
+    Check ($complete -ccontains '--freeze-installed' -and $complete -cnotcontains '--all')
+    Check ($complete -ccontains 'cuda-nvcc')
+    $fresh=@(Get-ScienceSolveArguments $Layout $effective $Packages $floors 'create')
+    Check ($fresh -cnotcontains '--freeze-installed' -and $fresh -cnotcontains '--all')
     $capture=@{Calls=0}
     function Invoke-ScienceNative {param([string]$Executable,[string[]]$Arguments,[hashtable]$Environment)
         $capture.Calls++;$capture.Arguments=$Arguments
@@ -46,6 +48,64 @@ Case 'production-solve-arguments-remain-separate-strings' {
     Check ($nativeArgs -ccontains '--dry-run');Check ($nativeArgs -ccontains '--all')
     foreach($spec in $Packages){Check ($nativeArgs -ccontains $spec) 'Constraint changed in binding'}
     Check ($nativeArgs -ccontains 'ffmpeg>=9.0.2')
+}
+Case 'only-native-unsatisfiable-can-return-the-original-review-plan' {
+    $layout=[pscustomobject]@{Root=$work;Science=(Join-Path $work 'envs/science');Pkgs=$work;Tmp=$work;Micromamba='mock-only'}
+    $output=@{ExitCode=1;Stdout='{"success":false,"solver_problems":["incompatible versions"]}';Stderr=''}
+    function Invoke-ScienceNative {return $output}
+    function Save-ScienceMambaFailure {return $work}
+    $unsat=Invoke-ScienceMambaJson $layout @('update','--dry-run') -ReturnUnsatisfiable
+    Check ($unsat.success -eq $false)
+    foreach($bad in @('{"success":false}', '{"success":false,"solver_problems":[]}',
+                      '{"success":false,"solver_problems":[null]}', '{"success":false,"success":false,"solver_problems":["x"]}')){
+        $output.Stdout=$bad
+        $thrown=$false
+        try{$null=Invoke-ScienceMambaJson $layout @('update','--dry-run') -ReturnUnsatisfiable}catch{$thrown=$true}
+        Check $thrown 'Invalid native error was treated as unsatisfiable.'
+    }
+}
+Case 'prefer-no-downgrade-update-with-bounded-verified-retries' {
+    $policy=Fixture-Config
+    $script:ScienceRelease=$policy
+    $layout=[pscustomobject]@{Science=(Join-Path $work 'envs/science')}
+    function Row($Name,$Version,$Build){
+        return [pscustomobject]@{name=$Name;version=$Version;build=$Build;subdir='win-64';sha256=('a'*64)}
+    }
+    function Event($Old,$New){
+        return [pscustomobject]@{success=$true;actions=@{LINK=@($New);UNLINK=@($Old)}}
+    }
+    $before=@{}
+    foreach($row in @((Row python '3.14.10' '0'),(Row python_abi '3.14' '0_cp314'),(Row spyder '6.1.8' '0'),
+                      (Row apache-arrow-proc '1.0' 'cpu'),(Row opencv '5.0.0' 'qt6_test'),(Row ffmpeg '9.0.2' 'gpl_test'),
+                      (Row first '2.0' '0'),(Row second '3.1' '0'))){$before[$row.name]=$row}
+    $original=Event $before.first (Row first '1.0' '0')
+    $second=Event $before.second (Row second '3.0' '0')
+    $clean=[pscustomobject]@{success=$true;actions=@{LINK=@();UNLINK=@()}}
+    $calls=[Collections.Generic.List[object]]::new()
+    $queue=[Collections.Queue]::new()
+    function Invoke-ScienceMambaJson {
+        param($Layout,$Arguments,$CudaRetryArguments,[switch]$ReturnUnsatisfiable)
+        Check $ReturnUnsatisfiable.IsPresent
+        $calls.Add($Arguments)
+        return $queue.Dequeue()
+    }
+    function Choose($Plan){
+        return Select-ScienceNoDowngradePlan $layout $Plan $before @{opencv='5.0.0';ffmpeg='9.0.2'} @() @('update','--dry-run') @{} $null
+    }
+    Check ((Choose $clean) -eq $clean)
+    Check ($calls.Count -eq 0)
+    $queue.Enqueue($second);$queue.Enqueue($clean)
+    Check ((Choose $original) -eq $clean)
+    Check ($calls.Count -eq 2 -and $calls[0] -ccontains 'first>=2.0' -and $calls[1] -ccontains 'second>=3.1')
+    Check ($calls[1] -ccontains 'first>=2.0')
+    $queue.Enqueue([pscustomobject]@{success=$false;solver_problems=@('conflict')})
+    Check ((Choose $original) -eq $original)
+    $queue.Enqueue($original)
+    try{$null=Choose $original;throw 'Accepted invalid floor'}catch{Check ($_.Exception.Message -like '*below its explicit floor*')}
+    $wrong=Event $before.second (Row second '3.0' '0')
+    $wrong|Add-Member -NotePropertyName prefix -NotePropertyValue (Join-Path $work 'wrong')
+    $queue.Enqueue($wrong)
+    try{$null=Choose $original;throw 'Accepted wrong target'}catch{Check ($_.Exception.Message -like '*another target*')}
 }
 foreach($answer in @('','no','yes')) {
     Case ('configuration-approval-'+$(if($answer){$answer}else{'default-no'})) {

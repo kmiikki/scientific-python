@@ -8,7 +8,7 @@
 
 Set up a scientific Python workspace with **Spyder, JupyterLab, numerical tools, machine learning, image processing and video support**. A guided menu checks your setup, resolves dependencies and asks you to approve the package changes.
 
-**Unreleased.** The default environment includes PDF and offline HTML reporting. Fresh installations offer a PyTorch choice. The installer reports progress from package approval through verification, and the removal menu separates Science, the Micromamba executable and the whole Micromamba directory. The [USB Camera Test](docs/camera-testing.md) is optional. See [known limitations](docs/known-limitations.md) before installing.
+**0.9.3 – Unreleased.** Ubuntu includes package integrity checks and an approved repair workflow for interrupted updates. See the [recovery guide](docs/package-recovery.md). The default environment includes PDF and offline HTML reporting. Fresh installations offer a PyTorch choice. The installer reports progress from package approval through verification, and the removal menu separates Science, the Micromamba executable and the whole Micromamba directory. The [USB Camera Test](docs/camera-testing.md) is optional. See [known limitations](docs/known-limitations.md) before installing.
 
 [Ubuntu guide](docs/ubuntu-installation.md) · [Windows guide](docs/windows-installation.md) · [Customize packages](docs/configuration.md) · [Development and releases](docs/release-checklist.md)
 

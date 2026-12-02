@@ -257,29 +257,36 @@ def missing_release_packages(value,directory):
 
 
 def offer_release_packages(directory,path=None,interactive=False,reviewer=None,output=print):
-    """Add missing default requests only after explicit interactive consent."""
+    """Offer additions and replacements of byte-for-byte historical defaults."""
     path=Path(path) if path is not None else active_path()
     _plain_path(path)
     original=path.read_bytes()
     value=validate(read_json(path),directory)
     if path.read_bytes()!=original:raise ConfigError('Configuration changed while reading; start again.')
     missing=missing_release_packages(value,directory)
-    if not missing:
+    current={spec_name(spec):spec for spec in defaults(directory)['ScientificPackages']}
+    previous=read_json(shared(directory)/'science-release-previous-defaults.json')
+    replacements={spec:current[spec_name(spec)] for spec in value['ScientificPackages']
+                  if spec in previous and spec_name(spec) in current and current[spec_name(spec)]!=spec}
+    if not missing and not replacements:
         output('Release defaults: all default package names are requested; user constraints/channels are retained.')
         return value
-    output('Release-default requests absent from your configuration: '+', '.join(missing))
-    output('Only approved missing requests will be appended. Existing requests, constraints and channels are retained.')
+    if missing:
+        output('Release-default requests absent from your configuration: '+', '.join(missing))
+    for old,new in replacements.items():
+        output('Changed release default: '+old+' -> '+new)
+    output('Custom requests, constraints and channels are retained.')
     if not interactive:
         output('Non-interactive: configuration preserved; release-default differences remain.')
         return value
-    answer=(reviewer or input)('Add these release requests to your configuration? [y/N]: ')
+    answer=(reviewer or input)('Apply these release-default changes to your configuration? [y/N]: ')
     if str(answer).strip().lower() not in ('y','yes'):
         output('Configuration preserved; installation/verification will use your effective configuration, with the release-default difference reported separately.')
         return value
-    candidate=dict(value,ScientificPackages=value['ScientificPackages']+missing)
+    candidate=dict(value,ScientificPackages=[replacements.get(spec,spec) for spec in value['ScientificPackages']]+missing)
     validate(candidate,directory)
     atomic_write(path,(json.dumps(candidate,indent=2,ensure_ascii=False)+'\n').encode('utf-8'),expected=original)
-    output('Approved release requests added to configuration. The package transaction still requires separate approval.')
+    output('Approved defaults written to configuration. The package transaction still requires separate approval.')
     return candidate
 
 

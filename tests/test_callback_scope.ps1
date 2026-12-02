@@ -25,11 +25,11 @@ function Fixture {
     foreach($entry in @(@('science-root','1.0'),@('science-root','2.0'),@('science-dep','1.0'),@('librsvg','2.62.3'))) {
         $name=$entry[0];$version=$entry[1];$filename="$name-$version-0.tar.bz2";$path=Join-Path $layout.Pkgs $filename
         [IO.File]::WriteAllText($path,('test bytes '+$filename))
-        $records[($name+'-'+$version)]=[pscustomobject]@{name=$name;version=$version;build='0';build_number=0;subdir='noarch';sha256=(Get-ScienceFileSha256 $path);depends=@();requested_spec='';url=('https://example.test/noarch/'+$filename);fn=$filename}
+        $records[($name+'-'+$version)]=[pscustomobject]@{name=$name;version=$version;build='0';build_number=0;subdir='noarch';files=@();sha256=(Get-ScienceFileSha256 $path);depends=@();requested_spec='';url=('https://example.test/noarch/'+$filename);fn=$filename}
     }
     $old=$records['science-root-1.0'];$old.depends=@('science-dep >=1');$old.requested_spec='science-root'
     $new=$records['science-root-2.0'];$new.requested_spec='science-root'
-    foreach($r in @($old,$records['science-dep-1.0'],$records['librsvg-2.62.3'])){Put-Json (Join-Path $meta ($r.name+'.json')) $r}
+    foreach($r in @($old,$records['science-dep-1.0'],$records['librsvg-2.62.3'])){Put-Json (Join-Path $meta ((Get-ScienceRecordFilename $r))) $r}
     [IO.File]::WriteAllText((Join-Path $meta 'history'),"# update specs: [`"science-root`"]`n")
     $config=Join-Path $dir 'config.json';Put-Json $config ([pscustomobject]@{SchemaVersion=1;Channels=@('conda-forge');ScientificPackages=@('science-root')})
     # Approved legacy hook bytes, SHA256 d6c9e6a1...f3fdc. Never execute this fixture.
@@ -76,8 +76,8 @@ $setup={
         $callbackTestState.GuardObserved=(Get-ScienceFileSha256 $fixture.Hook) -cne $fixture.HookHash
         Check $callbackTestState.GuardObserved 'GTK guard was not initialized before commit'
         if($callbackTestState.Mode -ceq 'commit-failure'){return @{ExitCode=9;Stdout='simulated native failure';Stderr='simulated native stderr'}}
-        foreach($r in $fixture.Plan.actions.UNLINK){Remove-Item -LiteralPath (Join-Path $fixture.Layout.Science ('conda-meta/'+$r.name+'.json'))}
-        foreach($r in $fixture.Plan.actions.LINK){Put-Json (Join-Path $fixture.Layout.Science ('conda-meta/'+$r.name+'.json')) $r}
+        foreach($r in $fixture.Plan.actions.UNLINK){Remove-Item -LiteralPath (Join-Path $fixture.Layout.Science ('conda-meta/'+(Get-ScienceRecordFilename $r)))}
+        foreach($r in $fixture.Plan.actions.LINK){Put-Json (Join-Path $fixture.Layout.Science ('conda-meta/'+(Get-ScienceRecordFilename $r))) $r}
         return @{ExitCode=0;Stdout=($fixture.Plan|ConvertTo-Json -Depth 64);Stderr=''}
     }
 }

@@ -101,7 +101,7 @@ try {
     Set-Replies @('4','5','M','6','Q')
     $messages=@(& $menuScript 6>&1 | ForEach-Object {$_.ToString()})
     Check ($LASTEXITCODE -eq 0) 'The main menu did not return normally.'
-    $header='Scientific Python 0.9.2 (Windows 11)'
+    $header='Scientific Python 0.9.3 (Windows 11)'
     Check (($messages[0..3] -join '|') -ceq (@($header,('=' * $header.Length),'','Current status') -join '|')) 'Version, separator or blank line in the main menu was incorrect.'
     foreach($line in '  5  Remove Science environment',
         '  M  Remove Micromamba installed by Scientific Python',
@@ -118,7 +118,7 @@ try {
     $header='Scientific Python 10.20.300 (Windows 11)'
     Check ($LASTEXITCODE -eq 0 -and
         ($messages[0..3] -join '|') -ceq (@($header,('=' * $header.Length),'','Current status') -join '|')) 'The header did not adapt to a longer version.'
-    $ScienceRelease.InstallerVersion='0.9.2'
+    $ScienceRelease.InstallerVersion='0.9.3'
     $passed++;Write-Host 'PASS dynamic menu header'
 
     $headingCalls=@{'00-menu.ps1'=2;'01-prepare-windows.ps1'=1;'02-install-science.ps1'=2}
@@ -136,7 +136,7 @@ try {
             Check (($lines -join '|') -ceq ($heading+'|'+('=' * $heading.Length))) "$file printed an inconsistent heading."
         }
     }
-    $ScienceRelease.InstallerVersion='0.9.2'
+    $ScienceRelease.InstallerVersion='0.9.3'
     $passed++;Write-Host 'PASS matching headings on menu, preparation and install screens'
 
     $download=(Get-EntryAst '02-install-science.ps1').EndBlock.Statements | Where-Object {

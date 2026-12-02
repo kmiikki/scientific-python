@@ -31,8 +31,14 @@ def require(value, reason):
 
 
 def metadata(prefix):
-    return {r['name']: r for file in (prefix / 'conda-meta').glob('*.json')
-            for r in [json.loads(file.read_text(encoding='utf-8'))]}
+    installed = {}
+    for file in (prefix / 'conda-meta').glob('*.json'):
+        row = json.loads(file.read_text(encoding='utf-8'))
+        name = row['name']
+        if name in installed:
+            raise ValueError('Duplicate installed package records: ' + name)
+        installed[name] = row
+    return installed
 
 
 def identity(prefix):
@@ -91,6 +97,7 @@ def packages(prefix):
                'tqdm', 'pint', 'uncertainties', 'serial', 'pip', 'shapely', 'exifread', 'imageio_ffmpeg']
     package_names = {manager.spec_name(s) for s in config['ScientificPackages']}
     aliases = {'sklearn':'scikit-learn','skimage':'scikit-image','cv2':'opencv','PIL':'pillow','netCDF4':'netcdf4','IPython':'ipython','serial':'pyserial','imageio_ffmpeg':'imageio-ffmpeg','spyder_kernels':'spyder'}
+    aliases.update({module: package for package, module in tools.RELEASE_IMPORTS.items()})
     modules = [name for name in modules if aliases.get(name, name) in package_names]
     for package, module in tools.RELEASE_IMPORTS.items():
         if package in package_names: modules.append(module)
@@ -121,6 +128,8 @@ def packages(prefix):
     if torch_requests:
         backend = tools.pytorch_backend(config['ScientificPackages'])
         probes['pytorch'] = tools.pytorch_probe(torch_requests, backend)
+        if backend == 'cuda':
+            probes['cuda_development'] = tools.cuda_compiler_probe(prefix, probes['pytorch']['compute_capability'])
         imports.extend({'package': name, 'module': 'torch', 'status': 'PASS'} for name in sorted(torch_requests))
     return dict(probes, imports=len(modules), package_selection=tools.coverage(config,defaults,installed.values(),imports), versions={name: installed[name]['version'] for name in ['python','opencv','ffmpeg','spyder']})
 
@@ -203,7 +212,7 @@ def videos(prefix):
         return results
 
 
-def kernel(prefix):
+def kernel(prefix, graphical=False):
     from jupyter_client import KernelManager
     with tempfile.TemporaryDirectory(prefix='science-kernel-') as tmp:
         env = os.environ.copy()
@@ -217,21 +226,34 @@ def kernel(prefix):
             client.start_channels()
             client.wait_for_ready(timeout=80)
             code = "import sys, os, shutil, pathlib, numpy, cv2\np=pathlib.Path(sys.prefix).resolve()\nassert p == pathlib.Path(" + repr(str(prefix)) + ").resolve()\nassert pathlib.Path(os.environ['CONDA_PREFIX']).resolve() == p\nassert pathlib.Path(shutil.which('ffmpeg')).resolve() == p/'bin/ffmpeg'\nassert pathlib.Path(shutil.which('ffprobe')).resolve() == p/'bin/ffprobe'\nassert cv2.__version__.startswith('5.')\nassert int(numpy.arange(5).sum())==10"
-            message_id = client.execute(code)
-            deadline = time.monotonic() + 60
-            while True:
-                require(time.monotonic() < deadline, 'Kernel execution timed out')
-                reply = client.get_shell_msg(timeout=60)
-                if reply['parent_header'].get('msg_id') == message_id:
-                    require(reply['content'].get('status') == 'ok', 'Kernel execution failed')
-                    break
+            def execute_checked(source):
+                message_id = client.execute(source)
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    reply = client.get_shell_msg(timeout=max(.1, deadline - time.monotonic()))
+                    if reply['parent_header'].get('msg_id') == message_id:
+                        require(reply['content'].get('status') == 'ok', 'Kernel execution failed')
+                        return
+                raise RuntimeError('Kernel execution timed out')
+
+            if graphical:
+                # The supported combined operating mode must also work inside the
+                # Spyder kernel, with the imports and event loop of that process.
+                source = repr(str(Path(__file__).resolve()))
+                code += ("\nimport importlib.util\ns = importlib.util.spec_from_file_location('science_probe', "
+                         + source + ")\nr = importlib.util.module_from_spec(s)\ns.loader.exec_module(r)"
+                         + "\nassert r.gui(p)['opencv_highgui_window']")
+            execute_checked(code + "\nscience_restart_marker = True")
+            manager.restart_kernel(now=True)
+            client.wait_for_ready(timeout=80)
+            execute_checked("assert 'science_restart_marker' not in globals()\n" + code)
         finally:
             if client is not None:
                 client.stop_channels()
             if manager.has_kernel:
                 manager.shutdown_kernel(now=True)
     return {'first_start': True, 'python_in_science': True, 'ffmpeg_in_science': True, 'ffprobe_in_science': True,
-            'spyder_kernels_console': True}
+            'spyder_kernels_console': True, 'restart_and_execute': True, 'combined_gui_tested': graphical}
 
 
 def gui(prefix):
@@ -270,19 +292,6 @@ def startup_report(prefix):
     spec = importlib.util.spec_from_file_location('runtime_startup_test', BUNDLE / 'science_startup.py')
     startup = importlib.util.module_from_spec(spec); spec.loader.exec_module(startup)
     return startup.run(prefix, Path.home() / '.local/bin/science-spyder')
-
-
-def gui_after_font_repair(prefix):
-    with tempfile.TemporaryDirectory(prefix='science-gui-retry-') as temporary:
-        env=os.environ.copy();env.update(MPLCONFIGDIR=temporary,JUPYTER_CONFIG_DIR=temporary,IPYTHONDIR=temporary)
-        try:
-            result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--prefix',str(prefix),'--stage','gui'],env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=90)
-            if result.stderr:print('[gui retry] '+result.stderr,file=sys.stderr,end='',flush=True)
-            try:value=json.loads(result.stdout.split('SCIENCE_RESULT=')[-1])
-            except ValueError:value={'status':'FAIL','reason':'GUI retry failed without a result','exit_code':result.returncode}
-            if result.returncode:value['status']='FAIL'
-            return value
-        except subprocess.TimeoutExpired:return {'status':'FAIL','reason':'GUI retry timed out after font repair'}
 
 
 def run_checks(prefix, use_kernel=False, gui_auto=False):
@@ -331,11 +340,6 @@ def run_checks(prefix, use_kernel=False, gui_auto=False):
         value = {'status': 'SKIP', 'reason': 'Graphical startup check not requested', 'fontconfig_validation': {'status': 'SKIP'}}
     report['checks']['spyder_startup'] = value
     report['checks']['fontconfig_validation'] = value.get('fontconfig_validation', {'status': 'PENDING'})
-    if value.get('fontconfig_validation',{}).get('retry_status')=='PASS' and report['checks'].get('gui',{}).get('status')=='FAIL':
-        previous=report['checks']['gui'];retried=gui_after_font_repair(prefix)
-        retried.update(initial_failure=previous,retried_after_font_repair=True)
-        report['checks']['gui']=retried
-        print('gui after font repair: '+retried['status'],flush=True)
     print('spyder_startup: ' + value['status'], flush=True)
     report['status'] = 'FAIL' if any(v['status'] in ['FAIL', 'BLOCKED'] for v in report['checks'].values()) else 'PENDING' if any(v['status'] == 'PENDING' for v in report['checks'].values()) else 'PASS'
     return report

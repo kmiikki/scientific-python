@@ -12,7 +12,7 @@ foreach($file in Get-ChildItem -LiteralPath (Join-Path $repo 'windows'),$PSScrip
 }
 $shell=Join-Path $PSHOME 'powershell.exe'
 foreach($test in 'test_strict_json_performance.ps1','test_whole_root_windows.ps1','test_package_progress.ps1','test_configuration.ps1',
-                 'test_optional_packages.ps1','test_fresh_commit.ps1','test_removal_policy.ps1','test_windows_recovery.ps1'){
+                 'test_optional_packages.ps1','test_fresh_commit.ps1','test_removal_policy.ps1','test_windows_recovery.ps1','test_windows_package_recovery.ps1'){
     Write-Host "Running $test in Windows PowerShell 5.1"
     & $shell -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot $test)
     if($LASTEXITCODE -ne 0){throw "$test failed (exit $LASTEXITCODE). Capture this output for the maintainer."}

@@ -95,6 +95,50 @@ def pytorch_backend(specs):
     return next(iter(backends), 'none')
 
 
+CUDA = """#include <cuda_runtime.h>
+#include <cstdio>
+__global__ void add(int *v) { v[threadIdx.x] = 3 * threadIdx.x + 1; }
+int main() {
+    int *d, h[16];
+    if (cudaMalloc(&d, sizeof h) != cudaSuccess) return 1;
+    add<<<1,16>>>(d);
+    if (cudaDeviceSynchronize() != cudaSuccess || cudaMemcpy(h, d, sizeof h, cudaMemcpyDeviceToHost) != cudaSuccess) return 2;
+    if (cudaFree(d) != cudaSuccess) return 3;
+    for (int i=0; i<16; ++i) if (h[i] != 3*i+1) return 4;
+    std::puts("verified 16 GPU values");
+}
+"""
+
+
+def cuda_compiler_probe(prefix, capability=None):
+    """Compile a synthetic kernel with this prefix and validate its results on the GPU."""
+    prefix = Path(prefix).resolve()
+    nvcc = prefix / ('Library/bin/nvcc.exe' if os.name == 'nt' else 'bin/nvcc')
+    architecture = 'sm_' + ''.join(str(v) for v in capability) if capability else 'native'
+    host = prefix / 'bin/x86_64-conda-linux-gnu-c++'
+    cuda_129 = os.name != 'nt' and any((prefix / 'conda-meta').glob('cuda-version-12.9-*.json'))
+    if cuda_129 and not host.is_file():
+        raise RuntimeError('The CUDA 12.9 host compiler is missing from this prefix.')
+    with tempfile.TemporaryDirectory(prefix='science-cuda-') as temporary:
+        root = Path(temporary)
+        source = root / 'acceptance.cu'
+        executable = root / ('cuda-check.exe' if os.name == 'nt' else 'cuda-check')
+        source.write_text(CUDA, encoding='ascii')
+        cmd = [nvcc, '-arch=' + architecture]
+        if cuda_129:
+            cmd.extend(('-ccbin', host))
+        cmd.extend((source, '-o', executable))
+        result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, errors='replace', timeout=100)
+        if result.returncode:
+            reason = next((line for line in (result.stdout + result.stderr).splitlines()
+                           if 'error' in line.lower() or 'fatal' in line.lower()), 'compiler failed')
+            raise RuntimeError(reason[:240])
+        output = subprocess.check_output([executable], cwd=root, text=True, timeout=30)
+        if output.strip() != 'verified 16 GPU values':
+            raise RuntimeError('Incorrect CUDA result')
+    return {'compiled': True, 'kernel_executed': True, 'checked_values': 16, 'architecture': architecture}
+
+
 def pytorch_probe(requested, backend=None):
     """Verify the actual backend when the user explicitly requests PyTorch."""
     if not PYTORCH_REQUESTS.intersection(requested):

@@ -330,7 +330,10 @@ function New-ScienceLockedInputs {
         $text+=(New-Object Uri([IO.Path]::GetFullPath($path),[UriKind]::Absolute)).AbsoluteUri+'#'+$r.sha256+"`n"
     }
     $explicit=Join-Path $Directory 'explicit-local.txt';Set-ScienceAtomicBytes $explicit ([Text.Encoding]::UTF8.GetBytes($text));$inputs[$explicit]=Get-ScienceFileSha256 $explicit
-    return [pscustomobject]@{Hashes=$inputs;Environment=$environment;Explicit=$explicit;Channel=$channelUri}
+    $exact=Join-Path $Directory 'locked-specs.txt'
+    Set-ScienceAtomicBytes $exact ([Text.Encoding]::UTF8.GetBytes(($specs -join "`n")+"`n"))
+    $inputs[$exact]=Get-ScienceFileSha256 $exact
+    return [pscustomobject]@{Hashes=$inputs;Environment=$environment;Explicit=$explicit;Channel=$channelUri;Exact=$exact}
 }
 function ConvertFrom-ScienceTransactionJson {
     param([string]$Text)
@@ -345,7 +348,7 @@ function ConvertFrom-ScienceTransactionJson {
     return $value
 }
 function Invoke-ScienceLockedTransaction {
-    param($Layout,$Lock,[string]$Directory,[string]$ConfigPath,[string]$ExpectedLockDigest,[scriptblock]$BeforeCommit={},[hashtable]$CudaOverrides=@{},$PackageProgress)
+    param($Layout,$Lock,[string]$Directory,[string]$ConfigPath,[string]$ExpectedLockDigest,[scriptblock]$BeforeCommit={},[hashtable]$CudaOverrides=@{},$PackageProgress,$CudaFallback)
     if($ExpectedLockDigest -cnotmatch '^[0-9a-f]{64}$' -or (Get-ScienceTextDigest ($Lock|ConvertTo-Json -Depth 64 -Compress)) -cne $ExpectedLockDigest){throw 'Approved identity changed before execution.'}
     if([IO.Path]::GetFullPath($Layout.Science) -cne [IO.Path]::GetFullPath($Lock.prefix)){throw 'Execution target differs from approved prefix.'}
     $finalNames=@($Lock.after|ForEach-Object {$_.name})
@@ -360,6 +363,7 @@ function Invoke-ScienceLockedTransaction {
     Save-ScienceApprovedArchives $Lock $Directory $Layout.Pkgs
     if($PackageProgress){$PackageProgress.SetActivity('PowerShell: preparing offline transaction inputs')}
     $inputs=New-ScienceLockedInputs $Lock $Directory
+    $condaUpdate=$CudaFallback -and $CudaFallback.Tool -and @($Lock.before).Count -and -not @($Lock.repair_names).Count
     $privateCache=Join-Path $Directory 'cache';[void][IO.Directory]::CreateDirectory($privateCache)
     $environment=@{MAMBA_ROOT_PREFIX=$Layout.Root;CONDA_PKGS_DIRS=$privateCache;CONDA_SUBDIR='win-64';TEMP=$Layout.Tmp;TMP=$Layout.Tmp;TMPDIR=$Layout.Tmp;MAMBA_SAFETY_CHECKS='enabled';MAMBA_EXTRA_SAFETY_CHECKS='true'}
     foreach($name in $CudaOverrides.Keys){$environment[$name]=$CudaOverrides[$name]}
@@ -374,7 +378,14 @@ function Invoke-ScienceLockedTransaction {
         if((Get-SciencePrefixDigest $Layout.Science) -cne $Lock.prefix_files_sha256){throw 'Installed package metadata changed after approval.'}
     }
     $execute={param([string[]]$Arguments,[string]$Phase,[string]$NativeActivity)
-        $result=Invoke-ScienceNative $Layout.Micromamba $Arguments $environment -PackageProgress $PackageProgress -NativeActivity $NativeActivity
+        $result=if($condaUpdate){
+            Invoke-ScienceCudaBridge $Layout $CudaFallback @{
+                channels=@($inputs.Channel);offline=$true;commit=($Phase -ceq 'Locked commit')
+                file=$inputs.Exact;locked=@($Lock.after);cache=(Join-Path $CudaFallback.Tool 'work/locked-cache')
+            }
+        }else{
+            Invoke-ScienceNative $Layout.Micromamba $Arguments $environment -PackageProgress $PackageProgress -NativeActivity $NativeActivity
+        }
         if($Phase -ceq 'Locked commit'){$verification.native_exit_code=$result.ExitCode;$verification.stage='save-native-diagnostics'}
         $nativeDirectory=Join-Path $Directory ('native-'+($Phase.ToLowerInvariant() -replace '[^a-z0-9]+','-'))
         try {$nativeEvidence=Save-ScienceMambaFailure $Layout $Arguments $result $Phase -Directory $nativeDirectory -SummaryName result.json}
@@ -391,9 +402,11 @@ function Invoke-ScienceLockedTransaction {
     & $guard
     $downloadPrefix=Join-Path $Directory 'download-prefix'
     $preload=@('create','--no-rc','-r',$Layout.Root,'-p',$downloadPrefix,'--offline','--no-pyc','--json','--file',$inputs.Explicit,'--download-only','-y')
-    $prepared=& $execute $preload 'Approved archive extraction' 'Micromamba: extracting approved archives'
-    Assert-SciencePlanPrefix $prepared $downloadPrefix
-    Assert-ScienceSameTransaction ([pscustomobject]@{actions=[pscustomobject]@{LINK=@($Lock.approved.actions.LINK);UNLINK=@()}}) $prepared 'Approved archive extraction'
+    if(-not $condaUpdate){
+        $prepared=& $execute $preload 'Approved archive extraction' 'Micromamba: extracting approved archives'
+        Assert-SciencePlanPrefix $prepared $downloadPrefix
+        Assert-ScienceSameTransaction ([pscustomobject]@{actions=[pscustomobject]@{LINK=@($Lock.approved.actions.LINK);UNLINK=@()}}) $prepared 'Approved archive extraction'
+    }
     if(@($Lock.before).Count -eq 0){$command=@('create','--no-rc','-r',$Layout.Root,'-p',$Layout.Science,'--offline','--no-pyc','--json','--file',$inputs.Explicit)}
     elseif(@($Lock.repair_names).Count){
         foreach($r in @($Lock.approved.actions.LINK)) {
@@ -407,16 +420,19 @@ function Invoke-ScienceLockedTransaction {
         $command=@('update','--all','--no-rc','-r',$Layout.Root,'-p',$Layout.Science,'--offline','--json','--file',$inputs.Environment)
     }else{$command=@('env','update','--prune','--no-rc','-r',$Layout.Root,'-p',$Layout.Science,'--offline','--json','--file',$inputs.Environment)}
     & $guard
-    $preflight=& $execute ($command+@('--dry-run')) 'Locked preflight' 'Micromamba: checking offline transaction'
+    $preflight=& $execute ($command+@('--dry-run')) 'Locked preflight' 'Checking locked offline transaction'
     Assert-SciencePlanPrefix $preflight $Layout.Science
     Assert-ScienceSameTransaction $Lock.approved $preflight 'Locked preflight'
     Write-ScienceTransactionJson (Join-Path $Directory 'locked-preflight.json') $preflight
     & $guard
-    & $BeforeCommit
+    Assert-ScienceNativePayload $Layout.Science (Get-ScienceRecords $Layout.Science) -RepairNames @($Lock.repair_names)
+    & $BeforeCommit $lockHash
     & $guard
     $verification=[ordered]@{stage='native-commit';native_exit_code=$null;native_json_parsed=$false;native_reported_success=$null;completed=$false;committed_plan_written=$false;installed_identities_verified=$false;exception_type=$null}
+    $verification['transaction_state']='started'
+    Write-ScienceTransactionJson (Join-Path $Directory 'commit-verification.json') $verification
     try {
-        $committed=& $execute ($command+@('-y')) 'Locked commit' 'Micromamba: applying approved transaction'
+        $committed=& $execute ($command+@('-y')) 'Locked commit' 'Applying approved transaction'
         if($PackageProgress){$PackageProgress.SetActivity('PowerShell: verifying installed packages and restoring metadata')}
         $verification.stage='reported-prefix'
         Assert-SciencePlanPrefix $committed $Layout.Science
@@ -428,6 +444,8 @@ function Invoke-ScienceLockedTransaction {
         $verification.stage='installed-identities'
         if((Get-ScienceRecordSignature @((Get-ScienceRecords $Layout.Science).Values)) -cne (Get-ScienceRecordSignature @($Lock.after))){throw 'Installed state differs from approved final identities.'}
         $verification.installed_identities_verified=$true
+        $verification.stage='installed-native-payload'
+        Assert-ScienceNativePayload $Layout.Science (Get-ScienceRecords $Layout.Science)
         $verification.stage='restore-source-metadata'
         # Preserve original dependency/channel metadata rather than ephemeral file:// sources.
         $byName=@{};foreach($r in $Lock.after){$byName[[string]$r.name]=$r}
@@ -439,8 +457,12 @@ function Invoke-ScienceLockedTransaction {
         $verification.stage='final-input-integrity'
         if((Get-ScienceFileSha256 $lockPath) -cne $lockHash){throw 'Approved lock changed during commit.'}
         foreach($path in $inputs.Hashes.Keys){if((Get-ScienceFileSha256 $path) -cne $inputs.Hashes[$path]){throw 'Locked input changed during commit.'}}
-        $verification.stage='complete';$verification.completed=$true
-    } catch {$verification.exception_type=$_.Exception.GetType().FullName;throw}
+        $verification.stage='complete';$verification.completed=$true;$verification.transaction_state='verified'
+    } catch {
+        $verification.exception_type=$_.Exception.GetType().FullName
+        $verification.transaction_state=if($verification.native_reported_success){'postcheck-failed'}elseif($null -ne $verification.native_exit_code -and $verification.native_exit_code -ne 0){'native-failed-state-uncertain'}else{'state-uncertain'}
+        throw
+    }
     finally {
         try {Write-ScienceTransactionJson (Join-Path $Directory 'commit-verification.json') $verification}
         catch {if($verification.completed){throw 'Commit verification evidence could not be written.'}else{Write-Warning 'Commit failure evidence could not be written; inspect native transaction diagnostics.'}}

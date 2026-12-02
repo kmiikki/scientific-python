@@ -22,7 +22,7 @@ function Fixture {
     foreach($p in @($meta,$tmp)){[void][IO.Directory]::CreateDirectory($p)}
     $a=Record 'science-root' '1.0' @('science-dep >=1') 'science-root'
     $b=Record 'science-dep';$u=Record 'science-unowned'
-    foreach($r in @($a,$b,$u)){Put-Json (Join-Path $meta ($r.name+'.json')) $r}
+    foreach($r in @($a,$b,$u)){Put-Json (Join-Path $meta ((Get-ScienceRecordFilename $r))) $r}
     [IO.File]::WriteAllText((Join-Path $meta 'history'),"# update specs: [`"science-root`"]`n")
     $config=Join-Path $path 'config.json';Put-Json $config ([pscustomobject]@{SchemaVersion=1;Channels=@('conda-forge');ScientificPackages=@('science-root')})
     $exe=Join-Path $path 'not-an-executable.txt';[IO.File]::WriteAllText($exe,'test-only')

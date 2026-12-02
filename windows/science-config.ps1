@@ -315,19 +315,32 @@ function Update-ScienceReleasePackages {
     $value=Assert-ScienceConfiguration (Read-ScienceJson $Path)
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -cne [Convert]::ToBase64String($original)){throw 'Configuration changed while reading; start again.'}
     $missing=@(Get-ScienceMissingReleasePackages $value)
-    if(-not $missing.Count){Write-Host 'Release defaults: all default package names are requested; user constraints/channels are retained.';return $value}
-    Write-Host ('Release-default requests absent from your configuration: '+($missing -join ', '))
-    Write-Host 'Only approved missing requests will be appended. Existing requests, constraints and channels are retained.'
+    $current=@{}
+    foreach($spec in (Get-ScienceDefaultConfiguration).ScientificPackages){$current[(Get-ScienceSpecName $spec)]=$spec}
+    $previousPath=Join-Path (Get-ScienceSharedDirectory) 'science-release-previous-defaults.json'
+    $previous=@(Read-ScienceJson $previousPath)
+    $replacements=[System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach($spec in $value.ScientificPackages){
+        $name=Get-ScienceSpecName $spec
+        if($previous -ccontains $spec -and $current.ContainsKey($name) -and $current[$name] -cne $spec){
+            $replacements.Add($spec,$current[$name])
+        }
+    }
+    if(-not $missing.Count -and -not $replacements.Count){Write-Host 'Release defaults: all default package names are requested; user constraints/channels are retained.';return $value}
+    if($missing.Count){Write-Host ('Release-default requests absent from your configuration: '+($missing -join ', '))}
+    foreach($spec in $replacements.Keys){Write-Host ('Changed release default: '+$spec+' -> '+$replacements[$spec])}
+    Write-Host 'Custom requests, constraints and channels are retained.'
     if(-not $Interactive){Write-Host 'Non-interactive: configuration preserved; release-default differences remain.';return $value}
-    $prompt='Add these release requests to your configuration? [y/N]'
+    $prompt='Apply these release-default changes to your configuration? [y/N]'
     $answer=if($Reviewer){& $Reviewer $prompt}else{Read-Host $prompt}
     if(([string]$answer).Trim() -notmatch '^(?i:y|yes)$'){Write-Host 'Configuration preserved; installation/verification will use your effective configuration, with release-default differences reported separately.';return $value}
-    $candidate=[pscustomobject]@{SchemaVersion=$value.SchemaVersion;Channels=@($value.Channels);ScientificPackages=@($value.ScientificPackages)+$missing}
+    $packages=@(foreach($spec in $value.ScientificPackages){if($replacements.ContainsKey($spec)){$replacements[$spec]}else{$spec}})
+    $candidate=[pscustomobject]@{SchemaVersion=$value.SchemaVersion;Channels=@($value.Channels);ScientificPackages=$packages+$missing}
     $null=Assert-ScienceConfiguration $candidate
     $bytes=(New-Object Text.UTF8Encoding($false)).GetBytes(($candidate|ConvertTo-Json -Depth 32)+"`n")
     # File.Replace retains the destination Windows ACL; no backup series is created.
     Set-ScienceConfigBytes -Path $Path -Bytes $bytes -ExpectedBytes $original
-    Write-Host 'Approved release requests added to configuration. The package transaction still requires separate approval.'
+    Write-Host 'Approved defaults written to configuration. The package transaction still requires separate approval.'
     return $candidate
 }
 

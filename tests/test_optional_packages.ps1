@@ -266,6 +266,7 @@ try {
             param($Layout,$Arguments,$CudaOverrides,$CudaRetryArguments)
             Check ($Arguments[0] -ceq 'create' -and $Arguments -ccontains '--dry-run') 'Fresh solver did not stay in dry run.'
             Check (-not $CudaOverrides -and -not $CudaRetryArguments) 'Non-CUDA solve received CUDA settings.'
+            Check ($Arguments -cnotcontains 'cuda-nvcc') 'CUDA compiler added to non-CUDA profile.'
             Check (@($Arguments | Where-Object {$_ -clike 'pytorch*'}).Count -eq ($policy.ScientificPackages.Count-$foundation.Count)) 'Unexpected PyTorch request.'
             $calls.Solves++
             return $plan
@@ -307,8 +308,8 @@ try {
         foreach($row in $rows){
             $name,$version,$build=$row
             $filename="$name-$version-$build.conda"
-            Put-Json (Join-Path $meta ($name+'.json')) @{
-                name=$name; version=$version; build=$build; subdir='win-64'
+            Put-Json (Join-Path $meta ("$name-$version-$build.json")) @{
+                name=$name; version=$version; build=$build; subdir='win-64';files=@()
                 sha256=('a'*64); url="https://conda.anaconda.org/conda-forge/win-64/$filename"; fn=$filename
             }
         }
@@ -351,6 +352,8 @@ try {
             if($Arguments[0] -ceq 'info'){
                 return @{ExitCode=0;Stdout='{"virtual packages":["__cuda=13.2=0"]}';Stderr=''}
             }
+            Check ($Arguments -ccontains 'cuda-nvcc') 'CUDA profile did not request the Windows compiler.'
+            Check (@($Arguments|Where-Object {$_ -clike '*_linux-64*'}).Count -eq 0) 'Linux compiler requests leaked into Windows.'
             Check ($Arguments -ccontains '--dry-run') 'An incompatible CUDA plan reached mutation.'
             return @{ExitCode=1;Stdout='{"solver_problems":["nothing provides __cuda_arch"]}';Stderr=''}
         }

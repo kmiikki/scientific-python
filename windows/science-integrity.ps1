@@ -31,7 +31,7 @@ function Assert-ScienceBundle {
         try {$actual=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
         if ($actual -cne $expected) { throw "Installer SHA256 mismatch: $name" }
     }
-    foreach ($name in @('science-transaction.ps1','science-update.ps1','science-integrity.ps1','science-config.ps1','science-release.ps1','science-installer-release.json','shared/science-release.schema.json','shared/science-release.default.json','shared/StrictJson.cs','shared/science_package_report.py','shared/science_reporting.py')) {
+    foreach ($name in @('science-transaction.ps1','science-package-recovery.ps1','science-update.ps1','science-integrity.ps1','science-config.ps1','science-release.ps1','science-installer-release.json','science-cuda-solver.ps1','shared/science-release.schema.json','shared/science-release.default.json','shared/science-release-previous-defaults.json','shared/StrictJson.cs','shared/science_conda_bridge.py','shared/science_package_report.py','shared/science_reporting.py')) {
         if (-not $seen.Contains($name)) { throw "Immutable manifest is incomplete: $name" }
     }
 }

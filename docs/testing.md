@@ -1,5 +1,26 @@
 # Testing and acceptance
 
+## 0.9.3 candidate acceptance
+
+The finalization pass on Ubuntu 26.04 verified the CUDA 12.9 transition on an RTX 5060 Ti with NVIDIA driver 595.99.02. The locked plan had 85 links, 72 unlinks, 25 CUDA downgrades and no package removals. The final package inventory passed deep verification of all 639 records. Two Conda records used archive-relative Python paths. Their installed paths and payloads were verified against the approved archives, and the fallback now canonicalizes this record form.
+
+The live prefix passed Spyder startup and IPython execution, OpenCV 5.1 Qt6 HighGUI and image thresholding, synchronized PyTorch 2.13.0 CUDA computation, and an NVCC 12.9.86 build and GPU execution using the prefix-local GCC and sysroot. Focused Python and PowerShell fixtures covered configuration migration, transaction identity, recovery and backend selection. Physical acceptance of this installer revision on Windows and Ubuntu 24.04 remains pending.
+
+A subsequent normal Update used Micromamba and proposed 59 links and 56 unlinks, with zero downgrades and zero package removals. The locked dry run matched those actions. The proposed PyTorch 2.15.0 and FFmpeg 9.1.0 upgrades remain unapplied. The installed configuration retained its broad CUDA PyTorch request and the FFmpeg 9 GPL range.
+
+On the upgraded Ubuntu 26.04 LTS workstation, Repair reconciled 621 records to the 619 approved identities. After seven CUDA development additions, all 626 identities passed verification. A separate normal Update completed without changes. An independent fresh CUDA installation on the same host passed deep verification of all 626 records. It also passed the 15 functional groups and seven Spyder desktop checks, including NVCC, synchronized PyTorch CUDA, Debugger and Help. Package recovery and Fontconfig rollback were both exercised on isolated data. See [recovery details](package-recovery.md), [platform coverage](recovery-platforms.md) and [CUDA profile selection](configuration.md).
+
+Ubuntu 24.04.5 userspace passed 158 distinct regressions with Python 3.12.3 and Micromamba 2.10.0, including native transactions, recovery and an offscreen Qt5/WOFF reproduction. See [platform coverage](recovery-platforms.md) for the limits of these runs.
+
+Run the Python regressions from the extracted source tree. Set `SCIENCE_TEST_MICROMAMBA` to an independently verified 2.10.0 binary, `SCIENCE_TEST_PWSH` to a PowerShell runtime and `SCIENCE_TEST_FONT_PREFIX` to a compatible Qt5/Fontconfig prefix to include the native fixtures. The isolated package tests exercise genuine native transactions and the private caches are disposable.
+
+```bash
+python3 -B -m unittest discover -s tests -v
+python3 -B tools/audit_release.py
+```
+
+For physical Ubuntu GPU and desktop acceptance, use the functional test CLI's `--help` to select the prefix, active configuration, user font-cache copy and private JSON output. Run the separate Spyder desktop test with the selected Science interpreter. Its private profile drives the real editor, breakpoint, debugger step and continue, Help DOM, console and kernel restart. Confirm the application-menu and desktop launchers in the logged-in user session. Component outcomes before and after the normal Update, native platform limitations and the exact ZIP checksum are recorded in the accompanying local test report.
+
 ## Unreleased reporting
 
 See [Scientific Reporting and Document Generation](scientific-reporting.md) for the tested configurations, results and mandatory physical Linux and Windows acceptance.

@@ -259,6 +259,7 @@ while ($true) {
     Write-Host ''
     Write-Host '  U  USB Camera Test (optional)'
     Write-Host '  D  Diagnostics (redacted)'
+    Write-Host '  R  Preview package record repair'
     Write-Host '  I  Info'
     Write-Host '  Q  Quit'
     Write-Host ''
@@ -340,6 +341,12 @@ while ($true) {
                 Write-Host 'Close all PowerShell windows before the first normal Spyder test.'
             }
 
+            Pause-Menu
+            continue
+        }
+
+        '^(?i:r)$' {
+            [void](Invoke-Step '11-repair-package-records.ps1' ("-Mode '$Mode'"))
             Pause-Menu
             continue
         }

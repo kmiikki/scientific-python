@@ -1,4 +1,4 @@
-"""Bounded, recoverable user-cache repair; never run fc-cache as root."""
+"""Diagnose Qt font fallback and repair a verified Linux user cache."""
 import argparse
 import ctypes
 import hashlib
@@ -10,7 +10,8 @@ import shutil
 import stat
 import subprocess
 import tempfile
-import uuid
+import sys
+import signal
 import xml.etree.ElementTree as ET
 
 CACHE_NAME=re.compile(r'^[0-9a-fA-F]{32}-[A-Za-z0-9_-]+\.cache-[0-9]+$')
@@ -22,7 +23,7 @@ def probe(prefix):
     # QApplication or reading the possibly corrupt font caches.
     plugins=Path(QtCore.QLibraryInfo.location(QtCore.QLibraryInfo.PluginsPath))
     platform=os.environ.get('QT_QPA_PLATFORM') or ('xcb' if os.environ.get('DISPLAY') or not os.environ.get('WAYLAND_DISPLAY') else 'wayland')
-    filename='libqxcb.so' if platform=='xcb' else 'libqwayland-generic.so' if platform.startswith('wayland') else None
+    filename='libqoffscreen.so' if platform=='offscreen' else 'libqxcb.so' if platform=='xcb' else 'libqwayland-generic.so' if platform.startswith('wayland') else None
     if filename is None:raise RuntimeError('Unsupported platform for safe fontconfig discovery: '+platform)
     ctypes.CDLL(str(plugins/'platforms'/filename))
     loaded={Path(line.split(maxsplit=5)[-1]).resolve() for line in Path('/proc/self/maps').read_text().splitlines() if len(line.split(maxsplit=5))==6 and 'libfontconfig.so' in line}
@@ -76,119 +77,6 @@ def cache_directory(path,home,prefix,create=False):
     return plain_owned_directory(path,home,create=create)
 
 
-def repair(prefix,home,diagnostic,state_file,runner=subprocess.run):
-    prefix=Path(prefix);home=Path(home);state_file=Path(state_file)
-    result={'status':'FAIL','changes':[],'changes_may_have_started':False,'attempts':0,'instruction':'Keep the diagnostic report and cache backup. Retry Validation in a graphical terminal. Do not remove system font caches or change other environments.'}
-    if os.geteuid()==0:result['reason']='Automatic font-cache repair refuses root execution.';return result
-    if state_file.is_symlink():result['reason']='Symlinked fontconfig repair state refused.';return result
-    if state_file.exists():
-        previous=json.loads(state_file.read_text())
-        if previous.get('attempts',0)>=1:
-            result.update(attempts=previous.get('attempts',1),reason='The one automatic repair attempt for this installation has already been used.',backup=previous.get('backup'));return result
-    fc=None;match=None
-    try:
-        number=diagnostic['version'];expected=str(number//10000)+'.'+str(number//100%100)+'.'+str(number%100)
-        for candidate in [prefix/'bin/fc-cache',Path('/usr/bin/fc-cache')]:
-            peer=candidate.with_name('fc-match')
-            if not candidate.is_file() or not peer.is_file():continue
-            version=runner([str(candidate),'--version'],capture_output=True,text=True,timeout=20)
-            matched_version=runner([str(peer),'--version'],capture_output=True,text=True,timeout=20)
-            if version.returncode==0 and matched_version.returncode==0 and expected in version.stdout+version.stderr and expected in matched_version.stdout+matched_version.stderr:
-                fc=candidate;match=peer;break
-        if fc is None:raise RuntimeError('No fc-cache/fc-match matches the fontconfig library actually loaded by Spyder Qt ('+expected+').')
-        cache_home=Path(os.environ.get('XDG_CACHE_HOME',str(home/'.cache')))
-        allowed=[cache_home/'fontconfig',home/'.fontconfig',prefix/'var/cache/fontconfig']
-        caches=[]
-        for name in diagnostic['cache_dirs']:
-            path=Path(os.path.expanduser(name))
-            if path in allowed:
-                if path==prefix/'var/cache/fontconfig' and not path.exists():continue
-                caches.append(cache_directory(path,home,prefix,create=True))
-            elif path.is_relative_to(home) and path.exists():raise RuntimeError('Nonstandard writable user font cache requires manual review: '+str(path))
-        if not caches:raise RuntimeError('No verified user fontconfig cache is used by science.')
-        backup=plain_owned_directory(home/'.local/state/scientific-python/fontconfig-backups'/uuid.uuid4().hex,home,create=True)
-        manifest=[]
-        # Complete preflight of every movable leaf before the first cache change.
-        for index,cache in enumerate(caches):
-            for path in sorted(cache.iterdir()):
-                if not CACHE_NAME.fullmatch(path.name):continue
-                info=path.lstat()
-                if info.st_uid!=os.getuid() or not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):raise RuntimeError('Foreign or non-file font cache: '+str(path))
-                entry={'path':str(path),'backup':str(backup/str(index)/path.name),'mode':stat.S_IMODE(info.st_mode),'identity':[info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns]}
-                if path.is_symlink():entry['symlink']=os.readlink(path)
-                else:entry['sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
-                manifest.append(entry)
-        state={'managed_by':'scientific-python-ubuntu','scope':'fontconfig-cache-repair','home':str(home),'prefix':str(prefix),'cache_dirs':[str(c) for c in caches],'status':'RUNNING','attempts':1,'backup':str(backup),'manifest':manifest,'compatible_fc_cache':str(fc),'fontconfig_version':expected}
-        (backup/'manifest.json').write_text(json.dumps(state,indent=2)+'\n')
-        state_file.write_text(json.dumps(state,indent=2)+'\n');os.chmod(state_file,0o600)
-        result.update(attempts=1,backup=str(backup))
-        moved=[];applied=[]
-        try:
-            # Back up all cache leaves without following their symlink targets.
-            # Rebuild in private staging while other applications retain their
-            # existing shared cache. Only validated cache outputs are installed.
-            for entry in manifest:
-                path=Path(entry['path']);info=path.lstat()
-                if [info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns]!=entry['identity']:raise RuntimeError('Font cache changed concurrently; repair cancelled.')
-                target=Path(entry['backup']);target.parent.mkdir(exist_ok=True)
-                if 'symlink'in entry:target.symlink_to(entry['symlink'])
-                else:shutil.copy2(path,target,follow_symlinks=False)
-            staging=backup/'rebuilt-cache';staging.mkdir()
-            configuration=ET.Element('fontconfig')
-            for name in diagnostic['font_dirs']:ET.SubElement(configuration,'dir').text=name
-            ET.SubElement(configuration,'cachedir').text=str(staging)
-            config=backup/'rebuild-fonts.conf';ET.ElementTree(configuration).write(config,encoding='utf-8',xml_declaration=True)
-            env=os.environ.copy();env.update(HOME=str(home),FONTCONFIG_FILE=str(config),FONTCONFIG_PATH=str(backup))
-            outcome=runner([str(fc),'--force','--verbose'],env=env,capture_output=True,text=True,timeout=180)
-            (backup/'fc-cache.log').write_text(outcome.stdout+'\n'+outcome.stderr)
-            if outcome.returncode:raise RuntimeError('Compatible fc-cache failed (exit '+str(outcome.returncode)+').')
-            matched=runner([str(match),'sans'],env=env,capture_output=True,text=True,timeout=30)
-            if matched.returncode:raise RuntimeError('Font matching still fails after cache rebuild.')
-            generated=[p for p in staging.iterdir() if CACHE_NAME.fullmatch(p.name) and not p.is_symlink()]
-            state['compatibility_symlinks_not_installed']=[p.name for p in staging.iterdir() if p.is_symlink()]
-            if not generated:raise RuntimeError('fc-cache did not produce any verifiable cache file.')
-            for path in generated:
-                if path.is_symlink() or not path.is_file() or path.stat().st_uid!=os.getuid():raise RuntimeError('Unsafe rebuilt cache file.')
-            for entry in manifest:
-                path=Path(entry['path']);info=path.lstat()
-                if [info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns]!=entry['identity']:raise RuntimeError('Shared cache changed during rebuild; nothing else is overwritten.')
-            result['changes_may_have_started']=True
-            for entry in manifest:
-                Path(entry['path']).unlink();moved.append(entry)
-            for cache in caches:
-                for source in generated:
-                    target=cache/source.name
-                    if target.exists() or target.is_symlink():raise RuntimeError('Another application created a font cache concurrently.')
-                    fd,temporary=tempfile.mkstemp(dir=cache,prefix='.science-font-');os.close(fd)
-                    try:
-                        shutil.copyfile(source,temporary);os.chmod(temporary,0o644);os.replace(temporary,target)
-                    finally:
-                        if os.path.exists(temporary):os.unlink(temporary)
-                    applied.append((target,hashlib.sha256(source.read_bytes()).hexdigest()))
-            state['generated_records']=[{'path':str(path),'sha256':digest} for path,digest in applied]
-            state.update(status='REBUILT',rebuild_command=[str(fc),'--force','--verbose'])
-            result.update(status='REBUILT',attempts=1,backup=str(backup),changes=[str(p) for p in caches],reason='User cache rebuilt; Spyder startup must pass before repair is certified.',instruction=None)
-        except BaseException:
-            state['status']='ROLLBACK_PENDING'
-            for path,digest in applied:
-                if path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest()==digest:path.unlink()
-            for entry in moved:
-                path=Path(entry['path'])
-                if path.exists() or path.is_symlink():raise RuntimeError('Shared cache changed during rollback; backup retained for manual recovery.')
-                if 'symlink'in entry:path.symlink_to(entry['symlink'])
-                else:shutil.copy2(entry['backup'],path,follow_symlinks=False)
-            state['status']='ROLLED_BACK';raise
-        finally:
-            state_file.write_text(json.dumps(state,indent=2)+'\n')
-            (backup/'manifest.json').write_text(json.dumps(state,indent=2)+'\n')
-    except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError) as error:
-        result.update(reason=str(error),attempts=1 if state_file.exists() else 0)
-        if state_file.exists():
-            try:result['rollback_status']=json.loads(state_file.read_text()).get('status')
-            except (OSError,ValueError):pass
-    return result
-
-
 def restore(backup,home,approved=False):
     home=Path(home).absolute();backup=plain_owned_directory(backup,home)
     base=home/'.local/state/scientific-python/fontconfig-backups'
@@ -198,6 +86,32 @@ def restore(backup,home,approved=False):
     state=json.loads(manifest.read_text())
     if state.get('managed_by')!='scientific-python-ubuntu' or state.get('scope')!='fontconfig-cache-repair' or state.get('home')!=str(home):raise RuntimeError('Backup ownership does not match the selected home.')
     caches=[cache_directory(name,home,Path(state['prefix'])) for name in state['cache_dirs']]
+    if state.get('atomic_single_cache'):
+        if len(caches) != 1 or len(state['manifest']) != 1 or len(state['generated_records']) != 1:
+            raise RuntimeError('Invalid single-cache rollback manifest.')
+        original = state['manifest'][0]
+        installed = state['generated_records'][0]
+        target = Path(original['path'])
+        saved = Path(original['backup'])
+        if (target.parent != caches[0] or not CACHE_NAME.fullmatch(target.name)
+                or installed['path'] != str(target) or saved != backup / 'original' / target.name
+                or saved.parent.is_symlink() or saved.is_symlink() or target.is_symlink()):
+            raise RuntimeError('Unsafe single-cache rollback path.')
+        data = saved.read_bytes()
+        if digest(data) != original['sha256']:
+            raise RuntimeError('Backup SHA-256 differs.')
+        current = digest(target.read_bytes())
+        if current == original['sha256']:
+            return {'status': 'PASS', 'changed': False, 'reason': 'Original cache is already present.'}
+        if current != installed['sha256']:
+            raise RuntimeError('The cache changed after repair. Automatic restore is unavailable.')
+        result = {'status': 'PENDING', 'changed': False, 'targets': [str(target)]}
+        if approved:
+            replace_leaf(target, data, stat.S_IMODE(saved.stat().st_mode))
+            if digest(target.read_bytes()) != original['sha256']:
+                raise RuntimeError('Restored cache failed SHA-256 verification.')
+            result.update(status='PASS', changed=True)
+        return result
     generated={}
     for record in state.get('generated_records',[]):
         path=Path(record['path'])
@@ -225,10 +139,184 @@ def restore(backup,home,approved=False):
     return {'status':'PASS','reason':'Original user-cache leaves restored from verified backups. Unrelated files and system caches were preserved.'}
 
 
-if __name__=='__main__':
-    parser=argparse.ArgumentParser();group=parser.add_mutually_exclusive_group(required=True);group.add_argument('--probe',type=Path);group.add_argument('--restore-backup',type=Path);parser.add_argument('--home',type=Path,default=Path.home());parser.add_argument('--yes',action='store_true');args=parser.parse_args()
-    if args.probe:print(json.dumps(probe(args.probe)))
+def glyph_probe():
+    """Exercise the fallback character in the Spyder debugger's empty pane."""
+    import faulthandler
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    faulthandler.enable()
+    from qtpy.QtWidgets import QApplication, QLabel
+    app = QApplication([])
+    for text in ('Start a debugging session with the button',
+                 'Start a debugging session with the ⏯ button'):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        if label.minimumSizeHint().width() <= 0:
+            raise RuntimeError('Qt did not lay out the label.')
+    app.quit()
+
+
+def check_cache(prefix, candidate, directory):
+    """Prove the cache is necessary and sufficient using private caches."""
+    cache = directory / 'fontconfig'
+    cache.mkdir()
+    home = directory / 'home'
+    home.mkdir()
+    rules = prefix / 'etc/fonts'
+    source = ET.parse(rules / 'fonts.conf')
+    root = source.getroot()
+    for entry in list(root.findall('cachedir')):
+        root.remove(entry)
+    for entry in root.findall('include'):
+        name = (entry.text or '').strip()
+        if name and not Path(name).is_absolute() and entry.get('prefix') in (None, 'relative'):
+            entry.text = str(rules / name)
+            entry.attrib.pop('prefix', None)
+    ET.SubElement(root, 'cachedir').text = str(cache)
+    conf = directory / 'fonts.conf'
+    source.write(conf, encoding='utf-8', xml_declaration=True)
+    env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+               XDG_CACHE_HOME=str(home / '.cache'), XDG_DATA_HOME=str(home / '.local/share'),
+               XDG_RUNTIME_DIR=str(directory), FONTCONFIG_PATH=str(rules), FONTCONFIG_FILE=str(conf),
+               PYTHONDONTWRITEBYTECODE='1', QT_API='pyqt5', QT_QPA_PLATFORM='offscreen')
+    env.pop('FONTCONFIG_SYSROOT', None)
+    command = [str(prefix / 'bin/python'), '-I', '-B', str(Path(__file__).resolve())]
+    def run(arguments, **options):
+        return subprocess.run(command + arguments, cwd=directory, env=env,
+                              capture_output=True, text=True, timeout=60, **options)
+    diagnostic = json.loads(run(['--probe', str(prefix)], check=True).stdout)
+    library = Path(diagnostic['library'])
+    if diagnostic['cache_dirs'] != [str(cache)] or not library.is_relative_to(prefix):
+        raise RuntimeError('Fontconfig isolation or selection of the Science library failed.')
+    if run(['--glyph-probe']).returncode:
+        raise RuntimeError('Qt glyph fallback also failed using fresh caches. No repair is justified.')
+    fresh = cache / candidate.name
+    if fresh.is_symlink() or not fresh.is_file():
+        raise RuntimeError('Science did not generate a native cache with this filename.')
+    replacement = fresh.read_bytes()
+    shutil.copy2(candidate, fresh)
+    trial = run(['--glyph-probe'])
+    if trial.returncode == 0:
+        return None, diagnostic
+    if trial.returncode != -signal.SIGSEGV or 'FcCharSetHasChar' not in trial.stderr:
+        raise RuntimeError('Candidate failed without the supported native character-set signature.')
+    fresh.write_bytes(replacement)
+    if run(['--glyph-probe']).returncode:
+        raise RuntimeError('Replacing the selected cache did not restore Qt glyph fallback.')
+    return replacement, diagnostic
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def replace_leaf(target, data, mode):
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.science-font-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, target)
+        fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def cache_repair(prefix, candidate, home, expected=None, apply=False):
+    prefix = prefix.absolute()
+    candidate = candidate.absolute()
+    home = home.absolute()
+    operator_cache = Path(os.environ.get('XDG_CACHE_HOME', str(home / '.cache'))) / 'fontconfig'
+    if candidate.parent not in (operator_cache, home / '.fontconfig'):
+        raise RuntimeError('Select a cache in the current user Fontconfig cache directory.')
+    plain_owned_directory(candidate.parent, home)
+    if not CACHE_NAME.fullmatch(candidate.name) or candidate.is_symlink():
+        raise RuntimeError('Select a regular native Fontconfig cache.')
+    info = candidate.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        raise RuntimeError('The selected cache must be a regular file owned by the current user.')
+    original = candidate.read_bytes()
+    original_sha = digest(original)
+    if apply and original_sha != expected:
+        raise RuntimeError('Approval must match the current cache SHA-256. Run the preview again.')
+    with tempfile.TemporaryDirectory(prefix='science-qt-cache-') as tmp:
+        replacement, diagnostic = check_cache(prefix, candidate, Path(tmp))
+    if replacement is None:
+        return {'status': 'PASS', 'changed': False, 'reason': 'The selected cache passed the glyph probe.'}
+    def unchanged():
+        current = candidate.lstat()
+        if (current.st_dev, current.st_ino, current.st_mtime_ns) != (info.st_dev, info.st_ino, info.st_mtime_ns) or digest(candidate.read_bytes()) != original_sha:
+            raise RuntimeError('The selected cache changed during verification.')
+    unchanged()
+    plan = {'status': 'PENDING', 'changed': False, 'target': str(candidate),
+            'original_sha256': original_sha, 'replacement_sha256': digest(replacement),
+            'fontconfig_library': diagnostic['library'], 'fontconfig_version': diagnostic['version'],
+            'tests': {'fresh_cache': 'PASS', 'candidate': 'SIGSEGV FcCharSetHasChar', 'replacement': 'PASS'}}
+    if not apply:
+        return plan
+    base = home / '.local/state/scientific-python/fontconfig-backups'
+    plain_owned_directory(base, home, create=True)
+    backup = Path(tempfile.mkdtemp(dir=base, prefix='cache-'))
+    (backup / 'original').mkdir(mode=0o700)
+    saved = backup / 'original' / candidate.name
+    replace_leaf(saved, original, stat.S_IMODE(info.st_mode))
+    if digest(saved.read_bytes()) != original_sha:
+        raise RuntimeError('Font cache rollback copy failed verification.')
+    manifest = {'managed_by': 'scientific-python-ubuntu', 'scope': 'fontconfig-cache-repair',
+                'home': str(home), 'prefix': str(prefix), 'cache_dirs': [str(candidate.parent)],
+                'manifest': [{'path': str(candidate), 'backup': str(saved), 'sha256': original_sha}],
+                'generated_records': [{'path': str(candidate), 'sha256': digest(replacement)}],
+                'atomic_single_cache': True}
+    replace_leaf(backup / 'manifest.json', (json.dumps(manifest, indent=2) + '\n').encode(), 0o600)
+    unchanged()
+    replace_leaf(candidate, replacement, stat.S_IMODE(info.st_mode))
+    if digest(candidate.read_bytes()) != digest(replacement):
+        raise RuntimeError('Replacement verification failed. Rollback copy: ' + str(backup))
+    return dict(plan, status='PASS', changed=True, backup=str(backup))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--probe', type=Path)
+    action.add_argument('--restore-backup', type=Path)
+    action.add_argument('--cache-file', type=Path)
+    action.add_argument('--glyph-probe', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--prefix', type=Path)
+    parser.add_argument('--expect-sha256')
+    parser.add_argument('--home', type=Path, default=Path.home())
+    parser.add_argument('--yes', action='store_true', help='Apply the reviewed change.')
+    args = parser.parse_args()
+    if args.probe:
+        result = probe(args.probe)
+    elif args.glyph_probe:
+        glyph_probe()
+        return
+    elif args.cache_file:
+        if not args.prefix:
+            parser.error('--cache-file requires --prefix')
+        result = cache_repair(args.prefix, args.cache_file, args.home, args.expect_sha256, args.yes)
     else:
-        plan=restore(args.restore_backup,args.home);print(json.dumps(plan,indent=2))
-        approved=args.yes or input('Restore only these backed-up user font caches? [y/N]: ').strip().lower()=='y'
-        if approved:print(json.dumps(restore(args.restore_backup,args.home,approved=True),indent=2))
+        plan = restore(args.restore_backup, args.home)
+        print(json.dumps(plan, indent=2))
+        if not args.yes and input('Restore these verified font caches? [y/N]: ').strip().lower() != 'y':
+            return
+        result = restore(args.restore_backup, args.home, approved=True)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit('Fontconfig: ' + str(error))

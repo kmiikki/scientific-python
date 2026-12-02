@@ -1,8 +1,10 @@
 # Ubuntu installation
 
-Scientific Python 0.9.2 targets Ubuntu 24.04 LTS and 26.04 LTS on x86-64. The installer requires Bash, Ubuntu's system Python 3 and an ASCII account name. Graphical launchers require a supported desktop session. See the [native acceptance results](testing.md#v092-ubuntu-2404-lts-acceptance).
+Scientific Python 0.9.3 targets Ubuntu 24.04 LTS and 26.04 LTS on x86-64. The installer requires Bash, Ubuntu's system Python 3 and an ASCII account name. Graphical launchers require a supported desktop session. See the [candidate acceptance results](testing.md#093-candidate-acceptance) and [platform coverage](recovery-platforms.md).
 
 See [Scientific Reporting and Document Generation](scientific-reporting.md) for the headless checks and the maintainer acceptance procedure.
+
+For an interrupted update or duplicate package records, start with the [diagnostic and recovery procedure](package-recovery.md).
 
 ## Optional USB camera test
 
@@ -19,7 +21,7 @@ bash linux/00-menu.sh
 ### Main menu
 
 ```text
-Scientific Python 0.9.2 (Ubuntu LTS)
+Scientific Python 0.9.3 (Ubuntu LTS)
 ====================================
 
 1  Install/update Scientific Python
@@ -30,6 +32,7 @@ O  Configure optional packages and install/update
 5  Total Remove – delete selected Micromamba directory and all contents
 I  Info
 D  Diagnostics
+R  Review and repair package integrity
 V  Validation only
 U  USB Camera Test (optional)
 C  Package configuration location

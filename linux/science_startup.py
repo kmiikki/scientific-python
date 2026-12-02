@@ -143,17 +143,13 @@ def run(prefix,launcher,home=None,env=None,runner=subprocess.run,attempt_fn=atte
         if first.get('segmentation_fault') and not fonts.supported_crash(first) and not first.get('remaining_test_pids') and __import__('shutil').which('gdb'):
             debug=attempt_fn(prefix,launcher,attempt_root/'native-diagnostic',env=env,debug=True)
             first['native_backtrace']=debug.get('stdout','')+debug.get('stderr','');first['native_diagnostic']=debug
-        if first['status']!='PASS' and fonts.supported_crash(first) and diagnostic and not first.get('remaining_test_pids'):
-            old_env=os.environ.copy()
-            try:
-                os.environ.update(env)
-                repair_result=fonts.repair(prefix,home,diagnostic,root/'science-fontconfig-repair.json',runner=runner)
-            finally:os.environ.clear();os.environ.update(old_env)
-            if repair_result['status']=='REBUILT':
-                final=attempt_fn(prefix,launcher,attempt_root/'after-repair',env=env)
-                repair_result['status']='PASS' if final['status']=='PASS' else 'FAIL'
-                repair_result['retry_status']=final['status']
-                state_path=root/'science-fontconfig-repair.json';state=json.loads(state_path.read_text());state['spyder_retry_status']=final['status'];state['status']=repair_result['status'];state_path.write_text(json.dumps(state,indent=2)+'\n')
+        if first['status'] != 'PASS' and fonts.supported_crash(first):
+            repair_result = {
+                'status': 'FAIL',
+                'reason': 'Native Fontconfig failure during text layout.',
+                'instruction': 'Use science_fontconfig.py --prefix PREFIX --cache-file FILE to test a suspected user cache in isolation. Review the SHA-256 and backup plan before applying it.',
+                'changed': False,
+            }
         result={key:value for key,value in final.items() if key not in ['stdout','stderr']}
         result.update(initial_attempt=first,fontconfig_validation=repair_result,fontconfig=diagnostic,user_gui_acceptance='PENDING')
         if result['status']!='PASS':result['instruction']='Read '+str(output)+'. Close only remaining test processes listed there if any, resolve the reported crash/timeout, then run menu V. Cache backups are never deleted automatically.'

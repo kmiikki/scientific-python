@@ -60,7 +60,7 @@ try {
     if(-not (Test-ScienceInteractiveConfiguration)){throw 'Science removal requires an interactive console.'}
     Show-OtherInstallationSummary
     Write-Host "Selected environment: $($layout.Science)"
-    if((Read-Host 'Remove Science environment and its shortcuts? [y/N]').Trim() -notmatch '^(?i:y|yes|j|ja)$'){
+    if((Read-Host 'Remove Science, its shortcuts and its optional CUDA fallback? [y/N]').Trim() -notmatch '^(?i:y|yes|j|ja)$'){
         Write-Host 'Science removal cancelled.'
         exit 0
     }
@@ -76,6 +76,7 @@ try {
         if((Get-ScienceFileSha256 $layout.Micromamba) -cne $ScienceRelease.MicromambaSha256){
             throw 'Micromamba changed during removal review.'
         }
+        $null=Get-ScienceOwnedCudaToolDirectory $layout
         $env:MAMBA_ROOT_PREFIX=$layout.Root
         $env:CONDA_PKGS_DIRS=$layout.Pkgs
         $env:MAMBA_EXE=$layout.Micromamba
@@ -83,6 +84,7 @@ try {
         if($LASTEXITCODE -ne 0 -or [IO.Directory]::Exists($layout.Science)){
             throw "Micromamba did not remove the Science prefix (exit $LASTEXITCODE)."
         }
+        Remove-ScienceCudaTool $layout
         Remove-ScientificPythonSpyderLauncher -Layout $layout
         $state.PSObject.Properties.Remove('science_owner_id')
         $state|Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'removed' -Force

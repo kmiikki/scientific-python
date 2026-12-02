@@ -87,10 +87,10 @@ try {
         $name,$version,$build=$row
         $fileName="$name-$version-$build.conda"
         $item=[pscustomobject]@{
-            name=$name; version=$version; build=$build; subdir='win-64'; sha256=('a'*64)
+            name=$name; version=$version; build=$build; subdir='win-64';files=@(); sha256=('a'*64)
             url="https://conda.anaconda.org/conda-forge/win-64/$fileName"; fn=$fileName
         }
-        Write-ScienceTransactionJson (Join-Path $meta "$name.json") $item
+        Write-ScienceTransactionJson (Join-Path $meta (Get-ScienceRecordFilename $item)) $item
         $item
     })
     $lock.config_sha256=Get-ScienceFileSha256 $config
@@ -164,6 +164,10 @@ try {
     Reject {Invoke-ScienceEnvironmentSync $layout $requested -AfterSync $complete -Trace $trace}
     Check ($calls.Solves -eq 3) 'Complete owned prefix did not reach solver without legacy evidence.'
     Check ($calls.Finalized -eq 1 -and $calls.Cache -eq 1) 'Unapproved preflight ran finalization.'
+    $state.finalization_stage='package-commit'
+    Write-ScienceTransactionJson $layout.State $state
+    Reject {Invoke-ScienceEnvironmentSync $layout $requested -AfterSync $complete -Trace $trace}
+    Check ($calls.Solves -eq 3) 'Unresolved package commit reached the solver.'
     Write-Host 'RESULT recovery and ownership checks passed'
 } finally {
     Remove-Item -LiteralPath $work -Force -Recurse

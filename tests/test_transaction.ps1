@@ -98,7 +98,7 @@ try {
                     archive {$archive=Join-Path (Join-Path $script:LastDirectory 'channel/noarch') $a1.fn;[IO.File]::AppendAllText($archive,'changed')}
                     binary {[IO.File]::AppendAllText($target.Micromamba,'changed')}
                     metadata {[IO.File]::AppendAllText((Join-Path $target.Science 'conda-meta/history'),'changed')}
-                    prefix {[void][IO.Directory]::CreateDirectory((Join-Path $target.Science 'conda-meta'));Write-ScienceTransactionJson (Join-Path $target.Science 'conda-meta/intruder.json') $u}
+                    prefix {[void][IO.Directory]::CreateDirectory((Join-Path $target.Science 'conda-meta'));Write-ScienceTransactionJson (Join-Path $target.Science ('conda-meta/'+(Get-ScienceRecordFilename $u))) $u}
                 }
             }
             $proposed=if($kind -eq 'metadata'){Plan @($a2) @((Get-ScienceRecords $target.Science)[$a1.name])}else{Plan @($a1,$b)}

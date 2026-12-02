@@ -22,15 +22,52 @@ def load(name, path):
 
 
 class DistributionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith('linux') and Path('/usr/bin/python3').is_file(),
+                         'Ubuntu control commands require the system Python')
+    def test_control_commands_survive_broken_active_science_python(self):
+        with tempfile.TemporaryDirectory(prefix='science-broken-python-') as directory:
+            home = Path(directory)
+            root = home / 'micromamba'
+            prefix = root / 'envs/science'
+            binary = prefix / 'bin/python3'
+            binary.parent.mkdir(parents=True)
+            marker = home / 'broken-python-invoked'
+            binary.write_text('#!/bin/sh\ntouch "$HOME/broken-python-invoked"\nexit 86\n')
+            binary.chmod(0o700)
+            (binary.parent / 'python').symlink_to('python3')
+            env = {'HOME': str(home), 'PATH': f'{binary.parent}:/usr/bin:/bin',
+                   'CONDA_PREFIX': str(prefix), 'MAMBA_ROOT_PREFIX': str(root),
+                   'PYTHONHOME': str(prefix), 'PYTHONPATH': str(prefix)}
+            bundle = ROOT / 'linux'
+            report = home / 'report.json'
+            commands = [
+                (['bash', bundle / '00-menu.sh'], 'i\nc\nq\n', 'Default new root:'),
+                (['bash', bundle / '01-install-science.sh', '--help'], '', 'usage:'),
+                (['bash', bundle / '05-diagnostics.sh', '--deep', '--root', root,
+                  '--output', report], '', 'Diagnostic collection: SUCCESS'),
+            ]
+            for argv, answers, expected in commands:
+                with self.subTest(entry=Path(argv[1]).name):
+                    run = subprocess.run(argv, input=answers, env=env, cwd=home, capture_output=True,
+                                         text=True, timeout=30)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn(expected, run.stdout)
+            self.assertFalse(marker.exists())
+            result = json.loads(report.read_text())
+            self.assertEqual(result['collection_status'], 'SUCCESS')
+            self.assertTrue(result['environment_present'])
+            self.assertEqual(result['integrity']['status'], 'FAIL')
+
     def test_platform_versions_and_extracted_integrity(self):
         with tempfile.TemporaryDirectory(prefix='science-distribution-') as directory:
             temp = Path(directory)
             subprocess.run([sys.executable, '-B', str(ROOT / 'tools/build_distributions.py'), directory],
                            check=True, capture_output=True, text=True, timeout=45)
             for platform, launcher in [('linux', '07-test-usb-camera.sh'), ('windows', '07-TEST-USB-CAMERA.cmd')]:
-                name = f'scientific-python-v0.9.2-{platform}'
+                name = f'scientific-python-v0.9.3-{platform}'
                 with ZipFile(temp / (name + '.zip')) as archive:
                     self.assertIsNone(archive.testzip())
+                    self.assertTrue(all(info.date_time == (2000, 1, 1, 0, 0, 0) for info in archive.infolist()))
                     self.assertIn(f'{name}/{platform}/{launcher}', archive.namelist())
                     self.assertIn(f'{name}/shared/science-camera.py', archive.namelist())
                     self.assertIn(f'{name}/shared/science_reporting.py', archive.namelist())
@@ -39,16 +76,16 @@ class DistributionTests(unittest.TestCase):
                     archive.extractall(temp)
                 bundle = temp / name / platform
                 meta = json.loads((bundle / 'science-installer-release.json').read_text())
-                self.assertEqual(meta['InstallerVersion'], '0.9.2')
+                self.assertEqual(meta['InstallerVersion'], '0.9.3')
                 for line in (bundle / 'SHA256SUMS.txt').read_text().splitlines():
                     digest, entry = line.split('  ', 1)
                     path = (bundle.parent if entry.startswith('shared/') else bundle) / entry
                     self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest, entry)
             if os.name == 'posix':
-                menu = temp / 'scientific-python-v0.9.2-linux/linux/00-menu.sh'
+                menu = temp / 'scientific-python-v0.9.3-linux/linux/00-menu.sh'
                 run = subprocess.run(['bash', menu], input='q\n', capture_output=True, text=True, timeout=20)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                header = 'Scientific Python 0.9.2 (Ubuntu LTS)'
+                header = 'Scientific Python 0.9.3 (Ubuntu LTS)'
                 self.assertEqual(run.stdout.splitlines()[1:5],
                                  [header, '=' * len(header), '', '1  Install/update Scientific Python'])
                 self.assertIn('U  USB Camera Test (optional)', run.stdout)
@@ -84,7 +121,7 @@ class DistributionTests(unittest.TestCase):
             path = Path(directory) / 'science-release.json'
             path.write_bytes(existing)
             value = config.effective(ROOT / 'linux', path)
-            self.assertEqual(value['InstallerVersion'], '0.9.2')
+            self.assertEqual(value['InstallerVersion'], '0.9.3')
             self.assertEqual(value['ScientificPackages'], package_config['ScientificPackages'])
             self.assertEqual(path.read_bytes(), existing)
             self.assertEqual(value['SchemaVersion'], 1)

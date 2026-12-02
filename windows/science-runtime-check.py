@@ -32,6 +32,7 @@ _user = json.loads(_user_path.read_text(encoding='utf-8-sig'))
 RELEASE.update(_user)
 _names = {_package_report.package_name(s) for s in _user['ScientificPackages']}
 _aliases = {'sklearn':'scikit-learn','skimage':'scikit-image','cv2':'opencv','PIL':'pillow','netCDF4':'netcdf4','IPython':'ipython','serial':'pyserial','imageio_ffmpeg':'imageio-ffmpeg','spyder_kernels':'spyder'}
+_aliases.update({module: package for package, module in _package_report.RELEASE_IMPORTS.items()})
 IMPORTS = [m for m in IMPORTS if _aliases.get(m,m) in _names]
 IMPORTS += [m for p,m in _package_report.RELEASE_IMPORTS.items() if p in _names]
 
@@ -86,6 +87,11 @@ def checks(prefix=None, gui=False):
         torch_report = check('pytorch_backend', lambda: _package_report.pytorch_probe(torch_requests, backend))
         if torch_report is not None:
             result['optional']['pytorch'] = torch_report
+        if backend == 'cuda':
+            capability = torch_report.get('compute_capability') if torch_report else None
+            compiled = check('cuda_development', lambda: _package_report.cuda_compiler_probe(prefix, capability))
+            if compiled is not None:
+                result['optional']['cuda_development'] = compiled
         imports.extend({'package': name, 'module': 'torch', 'status': result['checks']['pytorch_backend']['status']}
                        for name in sorted(torch_requests))
     result['package_selection']=package_selection(prefix,imports,records)

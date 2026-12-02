@@ -50,20 +50,41 @@ function Stop-ScienceUpdatePhase {
 
 # Transaction preflight and the narrowly scoped legacy librsvg cache hook guard.
 # Source this file; it has no top-level package or persistent-environment mutations.
+function Get-ScienceRecordFilename {
+    param($Record)
+    return '{0}-{1}-{2}.json' -f $Record.name,$Record.version,$Record.build
+}
 function Get-ScienceRecords {
-    param([string]$Prefix)
+    param([string]$Prefix, $Problems=$null)
     $records=@{}
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Prefix 'conda-meta') -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
-        Assert-ScienceRegularPath $file.FullName
-        $r=[IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json
-        if ($r.name) { if($records.ContainsKey([string]$r.name)){throw "Duplicate installed package record: $($r.name)"}; $records[$r.name]=$r }
+    $meta=Join-Path $Prefix 'conda-meta'
+    if (-not [IO.Directory]::Exists($Prefix)) {return $records}
+    if (-not [IO.Directory]::Exists($meta)) {throw 'Existing Science prefix has no readable conda-meta directory.'}
+    Assert-ScienceTransactionPath $meta
+    $files=@(Get-ChildItem -LiteralPath $meta -Filter '*.json' -File -Force -ErrorAction Stop)
+    if(-not $files.Count){throw 'Existing Science prefix has no installed package records.'}
+    foreach ($file in $files) {
+        try {
+            $r=Read-ScienceJson $file.FullName
+            $null=Get-ScienceIdentity $r
+            if($file.Name -cne (Get-ScienceRecordFilename $r)){throw 'Filename disagrees with installed identity.'}
+        } catch {
+            if ($null -eq $Problems) {throw ('Invalid installed package record: '+$file.Name)}
+            $Problems.Add('invalid-record'); continue
+        }
+        if ($records.ContainsKey([string]$r.name)) {
+            if ($null -eq $Problems) {throw ('Duplicate installed package record: '+$r.name)}
+            $first=$records[[string]$r.name]
+            $Problems.Add(('duplicate: {0} ({1} {2}, {3} {4})' -f $r.name,$first.version,$first.build,$r.version,$r.build)); continue
+        }
+        $records[[string]$r.name]=$r
     }
     return $records
 }
 function ConvertTo-ScienceVersion {
     param([string]$Text)
     if ($Text -notmatch '^\d+\.\d+(?:\.\d+)?(?:\.\d+)?$') { throw 'Unreviewed non-stable package version.' }
-    $parts=@($Text.Split('.')); while ($parts.Count -lt 3) { $parts += '0' }
+    $parts=@($Text.Split('.')); while ($parts.Count -lt 4) { $parts += '0' }
     return [version]($parts -join '.')
 }
 function Get-ScienceMediaFloors {
@@ -114,16 +135,18 @@ function New-SciencePackageProgress {
 }
 
 function Invoke-ScienceNative {
-    param([string]$Executable,[string[]]$Arguments,[hashtable]$Environment=@{},$PackageProgress,[string]$NativeActivity)
+    param([string]$Executable,[string[]]$Arguments,[hashtable]$Environment=@{},$PackageProgress,[string]$NativeActivity,[int]$TimeoutSeconds=0)
     $psi=New-Object Diagnostics.ProcessStartInfo
     $psi.FileName=$Executable
     $psi.Arguments=(@($Arguments | ForEach-Object { ConvertTo-ScienceWindowsArgument $_ }) -join ' ')
     $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
     $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true
     foreach ($key in @($psi.EnvironmentVariables.Keys)) {
-        if ([string]$key -match '^(CONDA_|MAMBA_|PYTHONHOME$|PYTHONPATH$)') { $psi.EnvironmentVariables.Remove([string]$key) }
+        if ([string]$key -match '^(CONDA_|MAMBA_|CONDARC$|MAMBARC$|PYTHONHOME$|PYTHONPATH$)') { $psi.EnvironmentVariables.Remove([string]$key) }
     }
     foreach ($key in $Environment.Keys) { $psi.EnvironmentVariables[$key]=[string]$Environment[$key] }
+    # Micromamba consults pip metadata when unlinking packages. Keep that view inside the prefix.
+    $psi.EnvironmentVariables['PYTHONNOUSERSITE']='1'
     $process=New-Object Diagnostics.Process; $process.StartInfo=$psi
     $started=$false
     try {
@@ -158,7 +181,9 @@ function Invoke-ScienceNative {
             return @{ExitCode=$exit;Stdout=$buffers[0].Text.ToString();Stderr=$err}
         }
         $stdout=$process.StandardOutput.ReadToEndAsync(); $stderr=$process.StandardError.ReadToEndAsync()
-        $process.WaitForExit()
+        if($TimeoutSeconds -gt 0){
+            if(-not $process.WaitForExit($TimeoutSeconds*1000)){throw 'Diagnostic process timed out.'}
+        }else{$process.WaitForExit()}
         return @{ExitCode=$process.ExitCode;Stdout=$stdout.GetAwaiter().GetResult();Stderr=$stderr.GetAwaiter().GetResult()}
     } finally {
         if($started -and -not $process.HasExited){try {$process.Kill();[void]$process.WaitForExit(5000)} catch {Write-Warning 'Could not confirm interruption of the Micromamba process.'}}
@@ -217,10 +242,36 @@ function Save-ScienceMambaFailure {
     return $directory
 }
 function Invoke-ScienceMambaJson {
-    param($Layout,[string[]]$Arguments,[hashtable]$CudaOverrides=@{},[string[]]$CudaRetryArguments=@())
+    param($Layout,[string[]]$Arguments,[hashtable]$CudaOverrides=@{},[string[]]$CudaRetryArguments=@(),
+          [switch]$ReturnUnsatisfiable,$CudaFallback)
     $envMap=@{MAMBA_ROOT_PREFIX=$Layout.Root;CONDA_PKGS_DIRS=$Layout.Pkgs;TEMP=$Layout.Tmp;TMP=$Layout.Tmp;Path=((Join-Path $Layout.Science 'Library\bin')+';'+$env:Path)}
     foreach($name in $CudaOverrides.Keys){$envMap[$name]=$CudaOverrides[$name]}
-    $result=Invoke-ScienceNative -Executable $Layout.Micromamba -Arguments $Arguments -Environment $envMap
+    $solve={param([string[]]$NativeArguments)
+        if($CudaFallback -and -not $CudaFallback.Tool){
+            $native=Invoke-ScienceNative -Executable $Layout.Micromamba -Arguments $NativeArguments -Environment $envMap
+            if($native.ExitCode -ne 0 -and $NativeArguments -ccontains '--dry-run' -and -not $CudaFallback.Settings.NativeArch){
+                try{$failure=ConvertFrom-ScienceTransactionJson $native.Stdout}catch{$failure=$null}
+                if($failure -and $failure.success -eq $false -and @($failure.solver_problems) -cmatch '\b__cuda_arch\b'){
+                    Write-Host 'Checking the CUDA plan with the isolated CEP 46 fallback.'
+                    $CudaFallback.Tool=Initialize-ScienceCudaTool $Layout
+                }
+            }
+            if(-not $CudaFallback.Tool){return $native}
+        }
+        if($CudaFallback -and $CudaFallback.Tool){
+            $start=[array]::IndexOf($NativeArguments,'--dry-run')+1
+            if($start -le 0){throw 'CUDA bridge only accepts reviewed solver dry runs.'}
+            $specs=@(for($i=$start;$i -lt $NativeArguments.Count;$i++){
+                if($NativeArguments[$i] -cnotin @('--freeze-installed','--all')){$NativeArguments[$i]}
+            })
+            return Invoke-ScienceCudaBridge $Layout $CudaFallback @{
+                specs=$specs;channels=@($CudaFallback.Channels);update=($NativeArguments[0] -ceq 'update')
+                freeze=($NativeArguments -ccontains '--freeze-installed')
+            }
+        }
+        return Invoke-ScienceNative -Executable $Layout.Micromamba -Arguments $NativeArguments -Environment $envMap
+    }
+    $result=& $solve $Arguments
     if($result.ExitCode -ne 0 -and $CudaRetryArguments.Count){
         $conflicts=@()
         try {$conflicts=@((ConvertFrom-ScienceTransactionJson $result.Stdout).solver_problems)}
@@ -228,7 +279,15 @@ function Invoke-ScienceMambaJson {
         if($conflicts -match '\bcuda-version\b'){
             Write-Host 'Checking CUDA 13 minor-version compatibility with the same scientific package constraints.'
             $Arguments=$CudaRetryArguments
-            $result=Invoke-ScienceNative -Executable $Layout.Micromamba -Arguments $Arguments -Environment $envMap
+            $result=& $solve $Arguments
+        }
+    }
+    if($ReturnUnsatisfiable -and $result.ExitCode -ne 0 -and $Arguments -ccontains '--dry-run'){
+        $failure=ConvertFrom-ScienceTransactionJson $result.Stdout
+        if($failure.success -is [bool] -and -not $failure.success -and
+           $failure.solver_problems -is [array] -and $failure.solver_problems.Count -gt 0 -and
+           @($failure.solver_problems|Where-Object {$_ -isnot [string] -or -not $_.Trim()}).Count -eq 0){
+            return $failure
         }
     }
     $reason=$null
@@ -238,9 +297,9 @@ function Invoke-ScienceMambaJson {
             $reason='Micromamba could not satisfy __cuda_arch for the available packages. Use a verified Micromamba release with CEP 46 support or a compatible conda-forge CUDA build'
         }
     } else {
-        try { $plan=[regex]::Match($result.Stdout,'(?s)\{.*\}').Value | ConvertFrom-Json -ErrorAction Stop }
+        try { $plan=ConvertFrom-ScienceTransactionJson $result.Stdout }
         catch {$reason='Micromamba did not return valid transaction JSON'}
-        if(-not $reason -and -not $plan.success){$reason='Micromamba did not report success'}
+        if(-not $reason -and ($plan.success -isnot [bool] -or -not $plan.success)){$reason='Micromamba did not report success'}
     }
     if($reason) {
         try {$diagnostics=Save-ScienceMambaFailure $Layout $Arguments $result $reason}
@@ -321,7 +380,7 @@ function Confirm-ScienceDependencyRemovals {
 }
 function Invoke-ScienceReviewedTransaction {
     param($Layout,$Before,$Plan,[string]$ConfigPath,[string[]]$RepairNames=@(),[scriptblock]$OnCommit,
-          [hashtable]$CudaOverrides=@{},[scriptblock]$VerifyPackages)
+          [hashtable]$CudaOverrides=@{},[scriptblock]$VerifyPackages,$CudaFallback)
     if(-not (Test-ScienceInteractiveConfiguration)){throw 'Non-interactive package transactions are not permitted.'}
     $removals=@(Get-ScienceRemovalCandidates $Before $Plan $Layout.Science)
     if($removals.Count -and -not (Confirm-ScienceDependencyRemovals $removals $Before)){throw 'Dependency removals cancelled; no package transaction was started.'}
@@ -343,13 +402,13 @@ function Invoke-ScienceReviewedTransaction {
         Assert-ScienceTransactionPath $directory;[void][IO.Directory]::CreateDirectory($directory)
         Write-Host ('Transaction evidence: '+$directory)
         # Keep caller scope: GetNewClosure creates a module that hides our helpers.
-        $callback={
+        $callback={param($ApprovedFileHash)
             Assert-ScienceNotInUse $Layout
             $context.Guard=Start-ScienceGtkGuard $Layout $Before
-            if($OnCommit){& $OnCommit}
+            if($OnCommit){& $OnCommit $directory $ApprovedFileHash}
         }
         try {
-            $null=Invoke-ScienceLockedTransaction $Layout $lock $directory $ConfigPath $identity $callback -CudaOverrides $CudaOverrides -PackageProgress $packageProgress
+            $null=Invoke-ScienceLockedTransaction $Layout $lock $directory $ConfigPath $identity $callback -CudaOverrides $CudaOverrides -PackageProgress $packageProgress -CudaFallback $CudaFallback
         } finally {Stop-ScienceGtkGuard $context.Guard $Layout}
         $packageProgress.SetActivity('PowerShell: verifying the GTK package cache')
         Update-SciencePixbufCache $Layout
@@ -426,7 +485,7 @@ function Confirm-ScienceLegacyUpdateTarget {
 }
 
 function Find-ScienceApprovedRecovery {
-    param($Layout,$Installed,[string]$ConfigHash,$Trace)
+    param($Layout,$Installed,[string]$ConfigHash,$Trace,$State=$null)
     if(-not $Installed.Count){return $null}
     $identity=Get-ScienceRecordSignature @($Installed.Values)
     $exeHash=Get-ScienceFileSha256 $Layout.Micromamba
@@ -436,11 +495,13 @@ function Find-ScienceApprovedRecovery {
     $unusable=0
     foreach($directory in $directories) {
         if($directory.Name -cnotmatch '^science-transaction-[0-9a-f]{32}$'){continue}
+        if($State.approved_transaction -and $directory.Name -cne $State.approved_transaction){continue}
         $candidate++
         try {
             $path=Join-Path $directory.FullName 'approved-lock.json'
             Assert-ScienceTransactionPath $directory.FullName
             Assert-ScienceRegularPath $path
+            if($State.approved_transaction -and (Get-ScienceFileSha256 $path) -cne $State.approved_lock_sha256){continue}
             $bytes=([IO.FileInfo]::new($path)).Length
             if($Trace -and ($bytes -ge 8MB -or $Trace.Clock.Elapsed.TotalSeconds -ge $nextUpdate)){
                 Write-ScienceUpdateTrace $Trace ('Recovery evidence: checking file {0} of {1}, {2} bytes' -f $candidate,$directories.Count,$bytes)
@@ -542,18 +603,13 @@ function Get-ScienceCudaSolverSettings {
     $native=Get-ScienceCudaVirtualPackages $Layout
     $overrides=@{}
     if($native['__cuda'] -cne $driver){$overrides['CONDA_OVERRIDE_CUDA']=$driver}
-    if($native['__cuda_arch'] -cne $architecture){
-        if($native.ContainsKey('__cuda_arch')){throw 'Micromamba GPU architecture disagrees with the detected hardware.'}
-        $overrides['CONDA_OVERRIDE_CUDA_ARCH']=$architecture
+    if($native.ContainsKey('__cuda_arch') -and $native['__cuda_arch'] -cne $architecture){
+        throw 'Micromamba GPU architecture disagrees with the detected hardware.'
     }
     if($overrides.Count){
         $verified=Get-ScienceCudaVirtualPackages $Layout $overrides
         if($verified['__cuda'] -cne $driver){throw 'Micromamba could not verify the NVIDIA driver CUDA capability.'}
-        if(-not $verified.ContainsKey('__cuda_arch')){
-            $overrides.Remove('CONDA_OVERRIDE_CUDA_ARCH')
-            Write-Host 'Micromamba lacks __cuda_arch. The selected cuda-arch package minimum will be checked against the GPU.'
-        }
-        elseif($verified['__cuda_arch'] -cne $architecture){
+        if($verified['__cuda_arch'] -cne $native['__cuda_arch']){
             throw 'Micromamba returned a CUDA architecture different from the verified hardware.'
         }
     }
@@ -568,6 +624,7 @@ function Get-ScienceCudaSolverSettings {
     return [pscustomobject]@{
         Driver=$driver;Architecture=$architecture
         RuntimeLimit="$($driverVersion.Major).$($driverVersion.Minor+1)";MinorLimit=$minorLimit;Overrides=$overrides
+        NativeArch=$native.ContainsKey('__cuda_arch')
     }
 }
 function Assert-ScienceCudaSolution {
@@ -586,9 +643,64 @@ function Assert-ScienceCudaSolution {
     }
     return $true
 }
+function Select-ScienceNoDowngradePlan {
+    param($Layout, $Plan, $Before, $Floors, [string[]]$Packages, [string[]]$Arguments, [hashtable]$SolveOptions, $Cuda)
+    $original=$Plan
+    $limits=@{}
+    $originallyRemoved=@()
+    while($true){
+        $after=Assert-SciencePlan $Plan $Before $Floors $Packages
+        $lower=@()
+        foreach($row in @($Plan.actions.LINK)){
+            if(-not $row -or -not $Before.ContainsKey($row.name)){continue}
+            try{
+                $old=ConvertTo-ScienceVersion $Before[$row.name].version
+                $new=ConvertTo-ScienceVersion $row.version
+            }catch{continue}
+            if($new -lt $old){$lower+=$row.name}
+        }
+        if(-not $lower.Count -and -not $limits.Count){return $original}
+        $null=Get-ScienceRemovalCandidates $Before $Plan $Layout.Science
+        if($Cuda){$null=Assert-ScienceCudaSolution $after $Cuda}
+        $removed=@($Before.Keys|Where-Object {-not $after.ContainsKey($_)})
+        if(-not $limits.Count){$originallyRemoved=$removed}
+        elseif(@($removed|Where-Object {$originallyRemoved -cnotcontains $_}).Count){
+            throw 'The alternative update would remove additional packages. No transaction started.'
+        }
+        if(-not $lower.Count){
+            Write-Host 'The alternative update satisfies all reviewed version floors.'
+            return $Plan
+        }
+        foreach($name in $lower){
+            if($limits.ContainsKey($name)){throw 'The alternative solver returned a package below its explicit floor.'}
+            $limits[$name]=$name+'>='+$Before[$name].version
+        }
+        $extra=@($limits.Values|Sort-Object)
+        Write-Host ('Checking an update without the proposed version downgrades: '+($extra -join ', '))
+        $options=$SolveOptions.Clone()
+        if($options.ContainsKey('CudaRetryArguments')){$options.CudaRetryArguments=@($options.CudaRetryArguments)+$extra}
+        $next=Invoke-ScienceMambaJson $Layout (@($Arguments)+$extra) @options -ReturnUnsatisfiable
+        if(-not $next.success){
+            Write-Host 'No solution satisfies all temporary version floors. Review the original downgrades before deciding.'
+            return $original
+        }
+        $Plan=$next
+    }
+}
+
+function Get-ScienceSolveArguments {
+    param($Layout, $Effective, [string[]]$Packages, $Floors, [string]$Verb)
+    $arguments=@($Verb,'-p',$Layout.Science,'-r',$Layout.Root)+@(Get-ScienceChannelArguments $Effective)+@('--no-shortcuts','--no-pyc','--json','--dry-run')
+    if($Verb -ceq 'install'){$arguments+='--freeze-installed'}
+    if($Verb -ceq 'update'){$arguments+='--all'}
+    # Assert-SciencePlan enforces the installed media floor without duplicate MatchSpecs.
+    return $arguments+@($Packages)
+}
+
 function Invoke-ScienceEnvironmentSync {
     param($Layout,[string[]]$Packages,[scriptblock]$AfterSync,$Trace)
     $exclusive=$null
+    $fallback=$null
     try {
         Start-ScienceUpdatePhase $Trace 'Layout and executable verification'
         if(-not $Layout -or -not $Layout.Root -or -not $Layout.Science -or -not $Layout.Micromamba){throw 'A verified installation layout is required.'}
@@ -610,6 +722,8 @@ function Invoke-ScienceEnvironmentSync {
         if($torchBackend -ceq 'cuda'){
             $cuda=Get-ScienceCudaSolverSettings $Layout
             if($cuda.Overrides.Count){$cudaArgs['CudaOverrides']=$cuda.Overrides}
+            $fallback=@{Settings=$cuda;Tool=$null;Channels=@($effective.Channels)}
+            $cudaArgs['CudaFallback']=$fallback
         }
         if($torchBackend -cin @('cpu','cuda')){
             Write-Host ('PyTorch backend requested: '+$torchBackend.ToUpperInvariant()+'.')
@@ -618,14 +732,19 @@ function Invoke-ScienceEnvironmentSync {
         $lockPath=Join-Path $Layout.Root '.science-update.lock'
         Assert-ScienceTransactionPath $lockPath
         $exclusive=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        Assert-ScienceRepairSettled $Layout
         if($AfterSync) {
             Start-ScienceUpdatePhase $Trace 'Prepared state and prefix ownership'
             $state=Get-SciencePreparedInstallationState $Layout
-            $onCommit={
+            $onCommit={param($TransactionDirectory,$ApprovedFileHash)
                 $null=Get-SciencePreparedInstallationState $Layout
+                $state|Add-Member -NotePropertyName approved_transaction -NotePropertyValue (Split-Path -Leaf $TransactionDirectory) -Force
+                $state|Add-Member -NotePropertyName approved_lock_sha256 -NotePropertyValue $ApprovedFileHash -Force
                 $state|Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'package-commit' -Force
                 Write-ScienceTransactionJson $Layout.State $state
             }
+            if($state.finalization_stage -ceq 'package-commit' -and ($state.approved_transaction -cnotmatch '^science-transaction-[0-9a-f]{32}$' -or $state.approved_lock_sha256 -cnotmatch '^[0-9a-f]{64}$')){throw 'The previous package commit lacks an independent approval receipt. Collect diagnostics and review a separate recovery plan.'}
+            if($state.finalization_stage -ceq 'package-commit' -and -not [IO.Directory]::Exists($Layout.Science)){throw 'Science disappeared during the preceding package commit. Restore or rebuild requires separate review.'}
             if([IO.Directory]::Exists($Layout.Science)){
                 if($state.science_owner_id){Assert-ScienceOwnedPrefix $Layout $state}
                 else{Assert-ScienceLegacyPrefixMarker $Layout}
@@ -633,7 +752,7 @@ function Invoke-ScienceEnvironmentSync {
                     Start-ScienceUpdatePhase $Trace 'Installed identities for legacy or interrupted update'
                     $before=Get-ScienceRecords $Layout.Science
                     Start-ScienceUpdatePhase $Trace 'Approved transaction evidence'
-                    $evidence=Find-ScienceApprovedRecovery $Layout $before $initialConfigHash $Trace
+                    $evidence=Find-ScienceApprovedRecovery $Layout $before $initialConfigHash $Trace $state
                     if($evidence) {
                         Start-ScienceUpdatePhase $Trace 'Approved recovery snapshot and review'
                         $recoveryDigest=Get-SciencePrefixDigest $Layout.Science
@@ -648,12 +767,16 @@ function Invoke-ScienceEnvironmentSync {
                             throw 'Approved recovery inputs changed.'
                         }
                         Start-ScienceUpdatePhase $Trace 'Approved recovery source verification and finalization'
+                        Assert-ScienceNativePayload $Layout.Science $before
                         Repair-ScienceInstalledSources $Layout $before @($effective.Channels) $configPath $initialConfigHash
                         if($cuda){$null=Assert-ScienceCudaSolution (Get-ScienceRecords $Layout.Science) $cuda}
                         Update-SciencePixbufCache $Layout
                         & $AfterSync $state $evidence
                         Complete-ScienceUpdatePhase $Trace
                         return
+                    }
+                    if($state.finalization_stage -ceq 'package-commit'){
+                        throw 'Unresolved package commit: the installed records do not match approved recovery evidence. Run diagnostics and preview package repair.'
                     }
                     if(-not $state.science_owner_id){
                         Start-ScienceUpdatePhase $Trace 'Last verified package manifest'
@@ -695,10 +818,20 @@ function Invoke-ScienceEnvironmentSync {
         $before=Get-ScienceRecords $Layout.Science;$floors=Get-ScienceMediaFloors $before
         $isInstalled=[IO.Directory]::Exists((Join-Path $Layout.Science 'conda-meta'))
         if([IO.Directory]::Exists($Layout.Science) -and -not $isInstalled){throw 'Existing Science directory has no package metadata; preserve it and investigate.'}
-        $verb=if($isInstalled){'update'}else{'create'}
-        $arguments=@($verb,'-p',$Layout.Science,'-r',$Layout.Root)+@(Get-ScienceChannelArguments $effective)+@('--no-shortcuts','--no-pyc','--json','--dry-run')
-        if($isInstalled){$arguments+='--all'}
-        $arguments+=@($Packages)+@("opencv>=$($floors.opencv)","ffmpeg>=$($floors.ffmpeg)")
+        if($isInstalled){Assert-ScienceNativePayload $Layout.Science $before}
+        $cudaCompletion=($torchBackend -ceq 'cuda' -and $before.ContainsKey('pytorch') -and
+                         ([string]$before['pytorch'].build).StartsWith('cuda') -and -not $before.ContainsKey('cuda-nvcc'))
+        $verb=if($cudaCompletion){'install'}elseif($isInstalled){'update'}else{'create'}
+        if($cudaCompletion){
+            Write-Host 'Completing the CUDA development profile. Existing package identities are frozen.'
+        }
+        # The Windows NVCC metapackage selects the native compiler, win-64
+        # headers, libraries and Visual Studio activation support from conda-forge.
+        $solvePackages=@($Packages)
+        if($torchBackend -ceq 'cuda' -and @($Packages|Where-Object {(Get-ScienceSpecName $_) -ceq 'cuda-nvcc'}).Count -eq 0){
+            $solvePackages+='cuda-nvcc'
+        }
+        $arguments=@(Get-ScienceSolveArguments $Layout $effective $solvePackages $floors $verb)
         Write-Host 'Solving the complete environment before approval...'
         Start-ScienceUpdatePhase $Trace 'Micromamba solver dry run'
         $solveArgs=$cudaArgs.Clone()
@@ -709,7 +842,14 @@ function Invoke-ScienceEnvironmentSync {
         }
         $plan=Invoke-ScienceMambaJson $Layout $solveArguments @solveArgs
         Start-ScienceUpdatePhase $Trace 'Solver result verification'
-        $after=Assert-SciencePlan $plan $before $floors $Packages
+        if($verb -ceq 'update'){
+            $plan=Select-ScienceNoDowngradePlan $Layout $plan $before $floors $solvePackages $solveArguments $solveArgs $cuda
+        }
+        $after=Assert-SciencePlan $plan $before $floors $solvePackages
+        if($cudaCompletion -and (@($plan.actions.UNLINK|Where-Object {$_}).Count -or
+                @($plan.actions.LINK|Where-Object {$_ -and $before.ContainsKey($_.name)}).Count)){
+            throw 'CUDA development profile completion would change existing packages. No transaction started.'
+        }
         if($verb -eq 'create' -and $torchBackend -ceq 'none' -and (Get-SciencePyTorchBackend @($after.Keys)) -cne 'none'){
             throw 'The fresh-install plan includes PyTorch as a dependency. Review the requests that require PyTorch or select CPU or CUDA before retrying.'
         }
@@ -719,6 +859,7 @@ function Invoke-ScienceEnvironmentSync {
                 driver=$cuda.Driver;gpu_compute_capability=$cuda.Architecture;runtime=$after['cuda-version'].version
                 minimum_compute_capability=$after['cuda-arch'].version;minor_version_compatibility=$minor
             })
+            if($fallback.Tool){$plan|Add-Member -NotePropertyName solver -NotePropertyValue 'conda-cep46'}
             if($minor){
                 Write-Host ("CUDA {0} uses NVIDIA minor-version compatibility with driver CUDA {1}. New driver features and PTX JIT can require a newer driver. Review this limitation before approving; GPU execution is checked after installation." -f $after['cuda-version'].version,$cuda.Driver)
             }
@@ -743,20 +884,27 @@ function Invoke-ScienceEnvironmentSync {
                 & $AfterSync $state $null
             }
             Write-Host 'The environment already satisfies the resolved requests.'
+            if(-not $cuda -or $cuda.NativeArch){Remove-ScienceCudaTool $Layout}
             Complete-ScienceUpdatePhase $Trace
             return
         }
         Start-ScienceUpdatePhase $Trace 'Package transaction review and execution if approved'
         Invoke-ScienceReviewedTransaction $Layout $before $plan $configPath -OnCommit $onCommit -VerifyPackages {
             Start-ScienceUpdatePhase $Trace 'Installed identities and finalization'
-            $null=Assert-SciencePlan ([pscustomobject]@{success=$true;actions=$null}) (Get-ScienceRecords $Layout.Science) $floors $Packages
+            $null=Assert-SciencePlan ([pscustomobject]@{success=$true;actions=$null}) (Get-ScienceRecords $Layout.Science) $floors $solvePackages
         } @cudaArgs
         Write-Host 'Approved package identities and GTK cache checks passed.'
         if($AfterSync){& $AfterSync $state $null}
+        if(-not $cuda -or $cuda.NativeArch){Remove-ScienceCudaTool $Layout}
         Complete-ScienceUpdatePhase $Trace
     } catch {
         Stop-ScienceUpdatePhase $Trace $_
         throw
-    } finally {if($exclusive){$exclusive.Dispose()}}
+    } finally {
+        try{if($fallback -and $fallback.Tool){Remove-ScienceCudaToolTree (Join-Path $fallback.Tool 'work')}}
+        finally{if($exclusive){$exclusive.Dispose()}}
+    }
 }
+. (Join-Path $PSScriptRoot 'science-cuda-solver.ps1')
 . (Join-Path $PSScriptRoot 'science-transaction.ps1')
+. (Join-Path $PSScriptRoot 'science-package-recovery.ps1')

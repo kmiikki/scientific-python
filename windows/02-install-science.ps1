@@ -369,8 +369,9 @@ function Complete-ScienceInstallation {
         Write-Host ('Release defaults not installed: '+($runtimeResult.package_selection.release_not_installed -join ', '))
     } finally { $env:Path = $pathBeforeRuntime }
     # Preserve the exact solved package records locally; this manifest contains no user paths.
-    $manifest = & $layout.Micromamba list --no-rc -r $layout.Root -p $layout.Science --json
-    if ($LASTEXITCODE -ne 0) { Stop-Install 'Could not capture the installed package manifest.' }
+    $listing=Invoke-ScienceNative $layout.Micromamba @('list','--no-rc','-r',$layout.Root,'-p',$layout.Science,'--json')
+    if ($listing.ExitCode -ne 0) { Stop-Install 'Could not capture the installed package manifest.' }
+    $manifest=$listing.Stdout
     [IO.File]::WriteAllText((Join-Path $layout.Root 'science-packages.json'), ($manifest -join "`n"), (New-Object Text.UTF8Encoding($false)))
 
     if ($state) {

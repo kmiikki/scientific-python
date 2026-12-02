@@ -22,6 +22,10 @@ m = installer.m
 
 class TestCandidate(unittest.TestCase):
     def setUp(self):
+        # The migration fixture represents an exclusively owned legacy installation.
+        # Pin its permissions independently of the caller's interactive shell.
+        old_mask = os.umask(0o077)
+        self.addCleanup(os.umask, old_mask)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name).resolve()
@@ -252,7 +256,7 @@ class TestCandidate(unittest.TestCase):
         binary.write_text('never execute'); binary.chmod(0o700)
         python = self.prefix/'bin/python'; python.parent.mkdir(); python.touch(mode=0o700)
         (self.meta/'history').write_text('+python-3.14.10-fixture\n')
-        config = m.release()
+        config = m.science_config.effective(ROOT / 'linux', path=self.home / 'absent.json')
         config['MicromambaExeSha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
         variants = {'python': ('3.14.10', 'fixture'), 'spyder': (config['Spyder'], 'fixture'),
                     'opencv': (config['OpenCV'], 'qt6_fixture'), 'ffmpeg': (config['FFmpeg'], 'gpl_fixture'),
@@ -260,7 +264,7 @@ class TestCandidate(unittest.TestCase):
         for request in config['ScientificPackages']:
             name = m.spec_name(request)
             version, build = variants.get(name, ('1.0.0', 'fixture'))
-            row = dict(name=name, version=version, build=build, subdir='linux-64', sha256='a'*64)
+            row = dict(name=name, version=version, build=build, subdir='linux-64', sha256='a'*64, files=[])
             (self.meta/f'{name}-{version}-{build}.json').write_text(json.dumps(row))
         keep = self.root/'envs/analysis/notes'; keep.parent.mkdir(); keep.write_text('separate environment')
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, '{"success":true}', ''))

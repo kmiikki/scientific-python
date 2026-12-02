@@ -34,7 +34,9 @@ GitHub’s **Code → Download ZIP** downloads `scientific-python-main.zip` from
 
 ## Versioned installer archives
 
-From the verified source checkout on Ubuntu, run `python3 -B tools/build_distributions.py OUTPUT_DIRECTORY`. The builder checks both platform version declarations and the source and platform manifests. For v0.9.2 it produces `scientific-python-v0.9.2-linux.zip` and `scientific-python-v0.9.2-windows.zip`. Each archive contains its installer directory and the matching `shared/` directory. Unpack the whole archive before using the installer.
+From the verified source checkout on Ubuntu, run `python3 -B tools/build_distributions.py OUTPUT_DIRECTORY`. The builder checks both platform version declarations and the source and platform manifests. For 0.9.3 it produces `scientific-python-v0.9.3-linux.zip` and `scientific-python-v0.9.3-windows.zip`. Each archive contains its installer directory and the matching `shared/` directory. Unpack the whole archive before using the installer.
+
+For an unpublished complete candidate, run `python3 -B tools/build_distributions.py OUTPUT_DIRECTORY --candidate rc1`. The output is `scientific-python-0.9.3-rc1.zip` with both platforms, shared resources, documentation, tests, manifests and maintenance tools. Verify its SHA-256 and audit the extracted copy before use.
 
 The [0.9.2 acceptance record](testing.md#v092-ubuntu-2404-lts-acceptance) lists the verified Ubuntu 24.04 LTS results, including the progress test. [Native Windows 11 / PowerShell 5.1 acceptance](testing.md#windows-11-native-acceptance-pending) remains pending.
 

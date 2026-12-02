@@ -32,8 +32,8 @@ foreach($mode in @('clean','postlink-noise','nonzero-success','invalid-json','mu
     Case ('fresh-create-real-executor-'+$mode) {
         $fixture=Fixture
         $link=@($fixture.Before.Values)
-        foreach($p in @(Get-ChildItem -LiteralPath (Join-Path $fixture.Layout.Science 'conda-meta') -Filter '*.json' -File)){Remove-Item -LiteralPath $p.FullName}
-        Remove-Item -LiteralPath $fixture.Hook -Force
+        # A fresh transaction starts at an absent prefix.
+        Remove-Item -LiteralPath $fixture.Layout.Science -Recurse -Force
         $fixture.Before=@{}
         $fixture.Plan=[pscustomobject]@{success=$true;prefix=$fixture.Layout.Science;actions=[pscustomobject]@{LINK=$link;UNLINK=@()}}
         $freshTest=@{Calls=0;Commit=0;Arguments=$null}
@@ -50,13 +50,14 @@ foreach($mode in @('clean','postlink-noise','nonzero-success','invalid-json','mu
             }
             if($Arguments -ccontains '--dry-run'){return @{ExitCode=0;Stdout=($fixture.Plan|ConvertTo-Json -Depth 64);Stderr=''}}
             $freshTest.Commit++;$freshTest.Arguments=$Arguments
-            foreach($record in $link){Put-Json (Join-Path $fixture.Layout.Science ('conda-meta/'+$record.name+'.json')) $record}
+            [void][IO.Directory]::CreateDirectory((Join-Path $fixture.Layout.Science 'conda-meta'))
+            foreach($record in $link){Put-Json (Join-Path $fixture.Layout.Science ('conda-meta/'+(Get-ScienceRecordFilename $record))) $record}
             $reply=$fixture.Plan|ConvertTo-Json -Depth 64|ConvertFrom-Json
             switch($mode) {
                 wrong-prefix {$reply.prefix=Join-Path $work 'wrong-prefix'}
                 wrong-link {$reply.actions.LINK[0].sha256='b'*64}
                 wrong-unlink {$reply.actions.UNLINK=@($link[0])}
-                installed-mismatch {Remove-Item -LiteralPath (Join-Path $fixture.Layout.Science ('conda-meta/'+$link[0].name+'.json'))}
+                installed-mismatch {Remove-Item -LiteralPath (Join-Path $fixture.Layout.Science ('conda-meta/'+(Get-ScienceRecordFilename $link[0])))}
             }
             $text=$reply|ConvertTo-Json -Depth 64
             switch($mode) {

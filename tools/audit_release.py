@@ -15,12 +15,10 @@ ROOT_FILES={'.gitattributes','.gitignore','README.md','LICENSE','CHANGELOG.md','
 PUBLIC_DIRS={'linux','windows','shared','tests','tools','docs'}
 
 def public_files(root=ROOT):
-    paths=[]
-    for path in root.rglob('*'):
-        relative=path.relative_to(root)
-        if not path.is_file() or '__pycache__' in relative.parts:continue
-        if len(relative.parts)==1 and path.name in ROOT_FILES or relative.parts[0] in PUBLIC_DIRS:
-            paths.append(path)
+    paths = [root / name for name in ROOT_FILES if (root / name).is_file()]
+    for directory in PUBLIC_DIRS:
+        paths.extend(path for path in (root / directory).rglob('*')
+                     if path.is_file() and '__pycache__' not in path.relative_to(root).parts)
     return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()

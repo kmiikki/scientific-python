@@ -179,6 +179,8 @@ class OptionalPackageTests(unittest.TestCase):
                 def runner(argv, **_):
                     self.assertEqual(argv[1], 'create')
                     self.assertIn('--dry-run', argv)
+                    self.assertEqual(set(manager.CUDA_DEVELOPMENT).intersection(argv),
+                                     set(manager.CUDA_DEVELOPMENT) if backend == 'cuda' else set())
                     self.assertEqual([item for item in argv if str(item).startswith('pytorch')], [f"pytorch[build='{backend}*']"] if build else [])
                     self.assertEqual(config.read_json(self.path)['ScientificPackages'], requested)
                     solved.append(backend)
@@ -233,9 +235,10 @@ class OptionalPackageTests(unittest.TestCase):
         self.assertTrue(self.menu('1')[0])
         original = self.path.read_bytes()
         with patch.object(manager, 'owned_science', return_value=True):
-            with self.assertRaisesRegex(RuntimeError, 'Reached update'):
-                self.run_install(root, ['n'], lambda *_: self.fail('Unexpected solver invocation'),
-                                 preflight=RuntimeError('Reached update'))
+            result = self.run_install(root, ['n'], lambda *_: self.fail('Unexpected solver invocation'),
+                                      preflight=RuntimeError('Reached update'))
+            self.assertEqual(result[0], 1)
+            self.assertIn('Reached update', result[2])
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(config.pytorch_backend(config.effective(BUNDLE)['ScientificPackages']), 'cpu')
 
@@ -254,6 +257,9 @@ class OptionalPackageTests(unittest.TestCase):
         packages = config.read_json(ROOT / 'shared/fixtures/approved-linux-records.json')
         packages.append({'name': 'pytorch', 'version': '2.13.0', 'build': build,
                          'subdir': 'linux-64', 'sha256': '1' * 64, 'size': 0})
+        if build.startswith('cuda'):
+            packages.extend(dict(name=name, version='13.2.86', build='fixture', subdir='linux-64', sha256='3'*64)
+                            for name in manager.CUDA_DEVELOPMENT)
         return packages
 
     def test_normal_solver_checks_build_and_honors_declined_cpu_transaction(self):
@@ -305,7 +311,8 @@ class OptionalPackageTests(unittest.TestCase):
         history = meta / 'history'
         history.write_text("# update specs: ['pytorch']\n")
         for record in self.fixture_plan('cpu_mkl_py314_0'):
-            manager.write_json(meta / (record['name'] + '.json'), record)
+            filename = '{name}-{version}-{build}.json'.format(**record)
+            manager.write_json(meta / filename, dict(record, files=[]))
         snapshot = {path.name: path.read_bytes() for path in meta.iterdir()}
 
         def runner(argv, **_):
@@ -330,6 +337,46 @@ class OptionalPackageTests(unittest.TestCase):
             self.assertIsNotNone(solve, 'Solver must not start')
             return solve(argv, env)
         return runner
+
+    def test_existing_cuda_development_completion_is_additions_only(self):
+        self.assertTrue(self.menu('2', cuda=True)[0])
+        root = self.work / 'science-root'
+        prefix = root / 'envs/science'
+        meta = prefix / 'conda-meta'
+        meta.mkdir(parents=True)
+        (meta / 'history').touch()
+        kept = self.fixture_plan('cuda132_fixture')
+        new = [r for r in kept if r['name'] in manager.CUDA_DEVELOPMENT]
+        kept = [r for r in kept if r not in new]
+        kept += [dict(name=name, version=v, build='test', subdir='noarch', sha256='d' * 64)
+                 for name, v in [('cuda-version', '13.2'), ('cuda-arch', '7.5')]]
+        for row in kept:
+            manager.write_json(meta / '{name}-{version}-{build}.json'.format(**row), dict(row, files=[]))
+        saved = self.path.read_bytes()
+        def verify(arguments, env):
+            self.assertEqual(arguments[1], 'install')
+            self.assertIn('--freeze-installed', arguments)
+            self.assertIn('--dry-run', arguments)
+            self.assertIn('cuda-nvcc-dev_linux-64', arguments)
+            event = {'success': True, 'actions': {'LINK': new, 'UNLINK': unlink}}
+            return subprocess.CompletedProcess(arguments, 0, json.dumps(event), '')
+        def decline(event, before, after):
+            self.assertEqual(event['cuda_development_completion'], 'additions_only')
+            self.assertTrue(set(manager.CUDA_DEVELOPMENT) <= set(after))
+            return False
+        for unlink, error in (([], 'not approved'), ([kept[-1]], 'would change existing')):
+            # An unrelated rebuild must be refused even if the old and new
+            # package entries describe the same identity.
+            if unlink:
+                new.append(kept[-1])
+            with (patch.object(manager, 'guard_science'), patch.object(manager, 'owned_science', return_value=True),
+                  patch.object(manager, 'using_science', return_value=False), redirect_stdout(io.StringIO()),
+                  patch.object(manager, 'cuda_solver_settings', return_value=dict(driver='13.2', architecture='12.0',
+                               runtime_limit='13.3', minor_limit=None, overrides={}))):
+                with self.assertRaisesRegex(manager.InstallError, error):
+                    manager.sync(root, config.effective(BUNDLE), existing=True, runner=verify, reviewer=decline)
+        self.assertEqual(self.path.read_bytes(), saved)
+        self.assertFalse(any(meta.glob('cuda-nvcc-dev_linux-64-*.json')))
 
     def test_cuda_uses_native_virtual_packages_when_they_match_hardware(self):
         runner = self.cuda_runner(lambda _: ['__cuda=13.2=0', '__cuda_arch=9.0=0'],
