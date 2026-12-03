@@ -1,4 +1,5 @@
 """Shared package coverage and functional probes for the Science runtime checks."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -117,10 +118,20 @@ int main() {
 """
 
 
-def cuda_compiler_probe(prefix, capability=None, *, ptx=False):
+def windows_cuda_tools():
+    spec = importlib.util.spec_from_file_location('science_cuda_windows', Path(__file__).with_name('science_cuda_windows.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def cuda_compiler_probe(prefix, capability=None, *, ptx=False, toolchain=None):
     """Compile a synthetic kernel with this prefix and validate its results on the GPU."""
     prefix = Path(prefix).resolve()
-    nvcc = prefix / ('Library/bin/nvcc.exe' if os.name == 'nt' else 'bin/nvcc')
+    windows = os.name == 'nt'
+    if windows and toolchain is None:
+        toolchain = windows_cuda_tools().WindowsCudaToolchain(prefix)
+    nvcc = toolchain.nvcc if windows else prefix / 'bin/nvcc'
     architecture = 'sm_' + ''.join(str(v) for v in capability) if capability else 'native'
     if ptx and not capability:
         raise ValueError('PTX JIT validation needs the detected GPU compute capability.')
@@ -131,7 +142,7 @@ def cuda_compiler_probe(prefix, capability=None, *, ptx=False):
     with tempfile.TemporaryDirectory(prefix='science-cuda-') as temporary:
         root = Path(temporary)
         source = root / 'acceptance.cu'
-        executable = root / ('cuda-check.exe' if os.name == 'nt' else 'cuda-check')
+        executable = root / ('cuda-check.exe' if windows else 'cuda-check')
         source.write_text(CUDA, encoding='ascii')
         if capability:
             virtual = architecture.replace('sm_', 'compute_')
@@ -142,16 +153,19 @@ def cuda_compiler_probe(prefix, capability=None, *, ptx=False):
         if cuda_129:
             cmd.extend(('-ccbin', host))
         cmd.extend((source, '-o', executable))
-        result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, errors='replace', timeout=100)
-        if result.returncode:
-            reason = next((line for line in (result.stdout + result.stderr).splitlines()
-                           if 'error' in line.lower() or 'fatal' in line.lower()), 'compiler failed')
-            raise RuntimeError(reason[:240])
-        execution = subprocess.run([executable], cwd=root, capture_output=True, text=True, timeout=30)
-        if execution.returncode:
-            raise RuntimeError(execution.stderr.strip()[:240] or f'GPU probe exited {execution.returncode}.')
-        if execution.stdout.strip() != 'verified 16 GPU values':
-            raise RuntimeError('Incorrect CUDA result')
+        if windows:
+            toolchain.compile_and_run(cmd, executable, root, ptx)
+        else:
+            result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, errors='replace', timeout=100)
+            if result.returncode:
+                reason = next((line for line in (result.stdout + result.stderr).splitlines()
+                               if 'error' in line.lower() or 'fatal' in line.lower()), 'compiler failed')
+                raise RuntimeError(reason[:240])
+            execution = subprocess.run([executable], cwd=root, capture_output=True, text=True, timeout=30)
+            if execution.returncode:
+                raise RuntimeError(execution.stderr.strip()[:240] or f'GPU probe exited {execution.returncode}.')
+            if execution.stdout.strip() != 'verified 16 GPU values':
+                raise RuntimeError('Incorrect CUDA result')
     return {'compiled': True, 'kernel_executed': True, 'checked_values': 16,
             'architecture': target if ptx else architecture, 'ptx_jit': ptx}
 

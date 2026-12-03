@@ -27,6 +27,7 @@ def verify(directory):
             cursor=cursor.parent
         if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError('Installer SHA256 mismatch: '+name)
     mandatory={'science_integrity.py','science_config.py','science-manager.py','science-install.py','science-installer-release.json','science_cuda_solver.py','shared/science-release.schema.json','shared/science-release.default.json','shared/science-release-previous-defaults.json','shared/science_conda_bridge.py','shared/science_package_report.py','shared/science_reporting.py','shared/science_records.py'}
-    mandatory.update({'shared/science_validation.py', 'shared/science_spyder_desktop.py', 'shared/science_graphical.py'})
+    mandatory.update({'shared/science_validation.py', 'shared/science_spyder_desktop.py', 'shared/science_graphical.py',
+                      'shared/science_cuda_windows.py'})
     if not mandatory<=names:raise ValueError('Immutable manifest is incomplete.')
     return True

@@ -1,5 +1,39 @@
 # Testing and acceptance
 
+## 0.9.4 RC5 verification
+
+RC5 starts from `25426d2ffee60b0f6b8fbfeee262561886a44ef0`. It addresses Windows CUDA host compiler detection, initialization and reporting in **V — Validation**. The RC4 package solver, package selections, native approval, payload checks and graphical regression paths also apply to RC5.
+
+### RC4 native report and root cause
+
+The user installed the CUDA profile into the working Windows 11 Science environment using Micromamba 2.10.0 and the hardware-verified Conda 26.10.0 fallback. The resolved binary packages included GIL-enabled Python 3.14.10, PyTorch 2.13.0 with CUDA 12.8, NVCC 12.8.93, Spyder 6.1.8 and OpenCV 5.1.0 Qt6. The RTX A2000 Laptop GPU has 8 GB of VRAM and compute capability 8.6. The NVIDIA driver advertised CUDA 13.1.
+
+The user's RC4 **V** run took 8 min 49 s. It checked 537 of 537 packages, verified 92,421 SHA-256 digests, recorded 22,907 unverified items and found zero payload differences. The scientific imports, PyTorch CUDA runtime, OpenCV, FFmpeg, PDF and HTML, seven Spyder desktop groups, workspace cleanup and report generation passed. The compiler probe failed with `nvcc fatal : Cannot find compiler 'cl.exe' in PATH`. The shareable report recorded only the generic exception type. The Science NVCC was present and the installed VS 2022 Enterprise compiler was outside normal PowerShell's PATH. After the user initialized Developer PowerShell for an x64 host and target, both the `sm_86` and `compute_86` probes passed against the same installed packages.
+
+### RC5 native and fixture scope
+
+The Windows runs use the existing Science prefix, temporary files and synthetic CUDA kernels. Native tests cover VS 2022 Enterprise with MSVC 14.44.35207, Windows SDK 10.0.26100.0 and NVCC 12.8.93. A separate Developer PowerShell test reused the initialized x64 environment. PyTorch CPU–GPU transfers, synchronized matrix calculation, native `sm_86` execution and `compute_86` PTX JIT passed. Each standalone kernel checked 16 GPU values.
+
+The first normal PowerShell 5.1 **V** run found all compiler components automatically. The PyTorch GPU runtime, native SASS, PTX JIT, all other scientific runtime checks and the payload audit passed. It processed 537 packages, verified 92,421 SHA-256 digests and recorded 22,907 unverified items and zero differences. The Spyder startup, console, editor, Debugger, Help and kernel restart passed. Spyder timed out during graceful close, so the overall report showed **FAIL** after 12 min 50 s. Workspace cleanup and diagnostic report generation passed. `where.exe cl` found no compiler before or after the run. The process, user and system PATH and the package history digest matched before and after the test.
+
+An isolated native traceback located the close timeout in Spyder's `close_cached_kernel` call, where the main thread waited in Jupyter's local kernel provisioner. RC5 uses Spyder's `cache=False` start path inside the Windows desktop test child. It still starts and restarts the live kernel and asks Spyder to close its window. A standalone rerun passed all seven groups, including graceful close, and cleaned up the private workspace.
+
+The final RC5 **V** run passed in ordinary Windows PowerShell 5.1 with the same package and payload counts. The run took 1 min 43 s after the earlier scans had warmed the filesystem cache. PyTorch GPU runtime, x64 compiler initialization, native CUDA compile and execution, separate PTX compile and JIT, all seven Spyder desktop groups, workspace cleanup and the diagnostic report passed. Compiler visibility, process/user/system PATH and package history were verified again on exit.
+
+A separate run hid Visual Studio discovery only in the test process and used the same real PyTorch CUDA runtime. The runtime and subsequent scientific checks passed. Both compiler checks and the overall runtime report showed **BLOCKED**, with `visual_studio_missing` recorded as the reason. No tools were removed to run the test.
+
+- Windows PowerShell 5.1 passed all ten installer fixture suites. The symbolic-link fixture was skipped because the account lacked link creation privilege. The native NTFS junction checks passed.
+- All nine focused CUDA regressions passed with the Science interpreter on Windows. The fixtures cover editions and standalone Build Tools, missing and invalid components, SDK checks, selecting an older compiler after NVCC rejects a newer one, prefix-only NVCC, redaction, PTX error 222, incorrect results and descendant cleanup after timeout. Quick Check, CPU and No PyTorch avoid compiler discovery.
+- Ubuntu under WSL used Ubuntu 22.04, Python 3.12 and hash-verified Micromamba 2.10.0. The suite ran 167 tests with 162 passes and five platform or desktop skips, including a pass of the distribution tests. Initial harness attempts stopped at the download command and at timestamp changes when reading the Windows checkout with tar. The rerun copied individual files, passed the source audit and completed the tests. The suite passed again with the final Windows Spyder test change.
+
+On Windows, start `powershell.exe -NoProfile`, run `where.exe cl`, open `windows/00-menu.ps1 -Mode Home` from the extracted bundle, and select **V**. After exiting, repeat the compiler visibility check and review the toolchain stages in the redacted report. For development, run `tests/verify_windows_powershell51.ps1` from Windows PowerShell 5.1 and `python -IB tests/test_cuda_windows.py -v` with the Science interpreter. Under Linux, run `python3 -B -m unittest discover -s tests -v` with Micromamba on PATH.
+
+### Continue acceptance
+
+- Confirm the candidate on the intended Windows session. Test a real standalone Build Tools installation, multiple installed compiler versions and an installation without the optional MSVC or SDK when available. Run remaining Windows layout, shortcut, UAC, NTFS and visual cases from the [release checklist](release-checklist.md#native-acceptance-checklist).
+- Run native Ubuntu 24.04 and 26.04 installation, normal and no-change Update, owner receipt and shortcut checks, GNOME/XDG, **V**, **G** and Remove. Check the existing CUDA/GCC/sysroot and relevant Fontconfig cases in the desktop session.
+- Continue from `main` on Niobium using the [development and archive commands](release-checklist.md#continue-development). Record the tested commit and sanitized results here.
+
 ## 0.9.4 RC4 verification
 
 RC4 starts from `6fdb4fc832d058042082f579d2725713b26c3968`. The user reported that the RC3 Windows **G** round passed all 12 visual checks with successful workspace cleanup. Spyder's three visual results were **PASS** and their automatic state remained **NOT TESTED**. The RC4 trigger was a native Windows **V** run with over 10 minutes of silence. The PowerShell CPU counter continued to rise. The full duration was unknown. The user also observed silent CUDA solver phases before and after the isolated Conda tool was installed.

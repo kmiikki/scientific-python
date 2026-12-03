@@ -158,8 +158,17 @@ function Invoke-ScienceValidation {
         $runtime=Read-ScienceJson $runtimePath
         $report.runtime_checks=$runtime.checks
         $report.opencl=$runtime.opencl
+        if($runtime.optional.pytorch){
+            $report.pytorch_runtime=$runtime.optional.pytorch
+            $report.pytorch_runtime.PSObject.Properties.Remove('device_name')
+        }
+        if($runtime.optional.cuda_toolchain){$report.cuda_toolchain=$runtime.optional.cuda_toolchain}
         if($state.Cancelled){throw [OperationCanceledException]::new()}
-        $report.runtime_status=if($code -eq 0 -and $runtime.success -eq $true){'PASS'}else{'FAIL'}
+        $report.runtime_status=if($code -eq 0 -and $runtime.success -eq $true){'PASS'}
+            elseif($runtime.status -ceq 'BLOCKED'){'BLOCKED'}else{'FAIL'}
+        if($report.runtime_status -eq 'BLOCKED'){
+            Write-Host 'CUDA development validation is incomplete. See the blocked checks and their reasons in the report.'
+        }
         Set-ScienceValidationPhase $state 'Runtime validation' $report.runtime_status
         $report.validation_seconds=$stages['Runtime validation'].elapsed_seconds
 
@@ -201,7 +210,7 @@ function Invoke-ScienceValidation {
     }
     Set-ScienceValidationPhase $state 'Diagnostic report' RUNNING
     $statuses=@($stages.Values | ForEach-Object {$_.status})
-    $status=if('FAIL' -in $statuses){'FAIL'}elseif($state.Cancelled){'INTERRUPTED'}
+    $status=if('FAIL' -in $statuses){'FAIL'}elseif($state.Cancelled){'INTERRUPTED'}elseif('BLOCKED' -in $statuses){'BLOCKED'}
             elseif($stages['Spyder automated desktop'].status -eq 'PASS'){'PASS'}else{'MANUAL VERIFICATION REQUIRED'}
     $report.validation.status=$status
     $report.collection_status=if($state.Cancelled){'INTERRUPTED'}else{'SUCCESS'}

@@ -4,7 +4,7 @@
 
 Scientific Python 0.9.4 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. Physical Windows installation, UAC, NTFS and GUI acceptance, and the full native Ubuntu acceptance runs are separate from synthetic and portable development tests. Earlier releases' results establish behavior only for the tested releases and machines. [Current results and historical scope](testing.md)
 
-Windows Unicode paths, the Home/Safe and UAC flows, launch from the synced desktop and the Windows MSVC/SDK toolchain require acceptance in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
+Windows Unicode paths, the Home/Safe and UAC flows and launch from the synced desktop have separate acceptance cases in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
 
 The qualified Windows OpenCV 5.1 Qt6 build has OpenCL compiled out. Availability and enablement depend on the resolved build and driver. RC2 restores legacy hooks only when it can verify the applicable loader build and original bytes. If it reports an unfamiliar loader or modified hook, keep the files and review the reported state before retrying.
 
@@ -20,7 +20,7 @@ Micromamba 2.10.0 can report a shortcut unlink warning on Ubuntu when the Spyder
 
 ## CUDA
 
-An available solver result and a working CUDA binary do not establish PTX JIT compatibility. An NVIDIA driver can support native execution using minor-version compatibility while rejecting newer PTX. CUDA 13.4 native execution passed earlier on a driver that rejected PTX 9.4. Choose a qualified profile and use Validation for NVCC and JIT checks. Physical Windows CUDA acceptance remains pending. [CUDA configuration](configuration.md#cuda-and-cep-46) · [NVIDIA minor-version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
+An NVIDIA driver can support native execution using minor-version compatibility while rejecting newer PTX. CUDA 13.4 native execution passed earlier on a driver that rejected PTX 9.4. Use **V** to check NVCC and PTX JIT individually. Windows CUDA development checks are **BLOCKED** without a compatible installed x64 MSVC toolset and Windows SDK. PyTorch GPU runtime and the remaining scientific checks still run. The tested host and outstanding acceptance cases are documented with the results. [RC5 evidence](testing.md#094-rc5-verification) · [NVIDIA minor-version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
 
 ## Diagnostics and reporting
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.4 RC5 development candidate
+
+- Discover a compatible Windows MSVC x64 toolset and SDK for **V — Validation**. Initialize the compiler environment only for CUDA development subprocesses. Run the Science prefix's NVCC for both native GPU code and PTX JIT.
+- Report PyTorch GPU calculation independently of CUDA development. Missing compiler prerequisites block only development tests. Keep normal installation, update and runtime available with conda-forge binaries.
+- Start the active and replacement Spyder kernels directly in the private Windows desktop regression. This avoids a timeout while closing an unused spare kernel.
+- Preserve CUDA phase results, versions and classified failures in redacted diagnostics. [RC5 evidence](docs/testing.md#094-rc5-verification)
+
 ## 0.9.4 RC4 development candidate
 
 - Show phase states, package and SHA-256 counts, runtime checks and elapsed time during **V — Validation**. Save checkpoints atomically and retain completed results on cancellation.

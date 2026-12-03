@@ -39,6 +39,87 @@ IMPORTS += [m for p,m in _package_report.RELEASE_IMPORTS.items() if p in _names]
 QUICK_IMPORTS = {'numpy', 'scipy', 'pandas', 'matplotlib', 'cv2', 'IPython', 'ipykernel',
                  'spyder', 'spyder_kernels', 'reportlab', 'pypdf', 'jinja2'}
 
+CUDA_STAGES = {
+    'nvcc': 'Science NVCC detection',
+    'visual_studio': 'Visual Studio / Build Tools detection',
+    'compiler_environment': 'x64 compiler environment',
+    'msvc': 'MSVC host compiler compatibility',
+    'windows_sdk': 'Windows SDK',
+    'native_compile': 'Native GPU kernel compilation',
+    'native_execution': 'Native GPU kernel execution',
+    'ptx_compile': 'PTX kernel compilation',
+    'ptx_execution': 'PTX JIT execution',
+}
+
+
+def cuda_development_checks(prefix, capability, result, check, progress):
+    module = _package_report.windows_cuda_tools()
+
+    def show(stage, status):
+        if progress:
+            version = toolchain.report[stage].get('version')
+            suffix = f' ({version})' if version else ''
+            print(f'    {CUDA_STAGES[stage]}: {status}{suffix}', flush=True)
+            progress(result)
+
+    toolchain = module.WindowsCudaToolchain(prefix, progress=show)
+    toolchain.report.update({stage: {'status': 'NOT TESTED'} for stage in CUDA_STAGES})
+    result['optional']['cuda_toolchain'] = {'compute_capability': capability, 'stages': toolchain.report}
+
+    def probe(ptx):
+        try:
+            return _package_report.cuda_compiler_probe(prefix, capability, ptx=ptx, toolchain=toolchain)
+        except module.CudaProbeError as error:
+            fields = error.fields.copy()
+            stage = fields.pop('stage')
+            state = toolchain.report[stage]
+            state.update(fields)
+            show(stage, state['status'])
+            if fields['status'] == 'BLOCKED':
+                for step in ('native_compile', 'native_execution', 'ptx_compile', 'ptx_execution'):
+                    if toolchain.report[step]['status'] in ('NOT TESTED', 'RUNNING'):
+                        toolchain.mark(step, 'BLOCKED', error_code=fields['error_code'])
+                if progress and fields['error_code'] in {
+                    'visual_studio_missing', 'msvc_missing', 'msvc_incompatible', 'windows_sdk_missing',
+                }:
+                    print('    Optional CUDA development prerequisites and compatible toolsets:',
+                          'https://learn.microsoft.com/visualstudio/install/workload-component-id-vs-build-tools',
+                          flush=True)
+            raise
+
+    compiled = check('cuda_development', lambda: probe(False), module.CudaProbeError)
+    if compiled is not None:
+        result['optional']['cuda_development'] = compiled
+    native = result['checks']['cuda_development']
+    if native['status'] == 'BLOCKED':
+        result['checks']['cuda_ptx_jit'] = {key: value for key, value in native.items() if key != 'elapsed_seconds'}
+        if progress:
+            print('  cuda_ptx_jit: BLOCKED', flush=True)
+            progress(result)
+    elif compiled is not None or toolchain.report['native_compile']['status'] == 'PASS':
+        jit = check('cuda_ptx_jit', lambda: probe(True), module.CudaProbeError)
+        if jit is not None:
+            result['optional']['cuda_ptx_jit'] = jit
+    else:
+        result['checks']['cuda_ptx_jit'] = {'status': 'NOT TESTED', 'reason': 'Native NVCC compilation did not pass.'}
+
+
+def check_pytorch(prefix, quick, result, check, progress):
+    requests = _package_report.PYTORCH_REQUESTS & _names
+    if not requests:
+        return []
+    backend = _package_report.pytorch_backend(_user['ScientificPackages'])
+    runtime = check('pytorch_backend', lambda: _package_report.pytorch_probe(requests, backend))
+    if runtime is not None:
+        result['optional']['pytorch'] = runtime
+    if backend == 'cuda' and not quick:
+        if runtime is not None:
+            cuda_development_checks(prefix, runtime['compute_capability'], result, check, progress)
+        else:
+            for name in ('cuda_development', 'cuda_ptx_jit'):
+                result['checks'][name] = {'status': 'BLOCKED', 'reason': 'PyTorch CUDA runtime did not pass.'}
+    return [{'package': name, 'module': 'torch', 'status': result['checks']['pytorch_backend']['status']}
+            for name in sorted(requests)]
 
 
 def run(args, timeout=60):
@@ -63,7 +144,7 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
     prefix = Path(prefix or sys.prefix).resolve()
     result = {'schema': 12, 'scope': 'quick' if quick else 'validation',
               'checks': {}, 'versions': {}, 'tools': {}, 'optional': {}}
-    def check(name, fn):
+    def check(name, fn, reported_error=()):
         started = time.monotonic()
         if progress:
             print(f'  {name}: RUNNING', flush=True)
@@ -75,6 +156,9 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
         except Exception as exc:
             # Do not serialize messages, tracebacks, device names or environment values.
             result['checks'][name] = {'status': 'FAIL', 'error_type': type(exc).__name__}
+            if isinstance(exc, reported_error):
+                result['checks'][name].update(exc.fields)
+                print(f'  {name}: {exc}', file=sys.stderr, flush=True)
             return None
         finally:
             if progress:
@@ -98,22 +182,7 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
     names = {record.get('name') for record in records}
     check('package_database', lambda: (meta / 'history').is_file() and bool(records) and None not in names
           and len(names) == len(records) == sum(1 for _ in meta.glob('*.json')))
-    torch_requests = _package_report.PYTORCH_REQUESTS & _names
-    if torch_requests:
-        backend = _package_report.pytorch_backend(_user['ScientificPackages'])
-        torch_report = check('pytorch_backend', lambda: _package_report.pytorch_probe(torch_requests, backend))
-        if torch_report is not None:
-            result['optional']['pytorch'] = torch_report
-        if backend == 'cuda' and not quick and torch_report is not None:
-            capability = torch_report.get('compute_capability') if torch_report else None
-            compiled = check('cuda_development', lambda: _package_report.cuda_compiler_probe(prefix, capability))
-            if compiled is not None:
-                result['optional']['cuda_development'] = compiled
-                jit = check('cuda_ptx_jit', lambda: _package_report.cuda_compiler_probe(prefix, capability, ptx=True))
-                if jit is not None:
-                    result['optional']['cuda_ptx_jit'] = jit
-        imports.extend({'package': name, 'module': 'torch', 'status': result['checks']['pytorch_backend']['status']}
-                       for name in sorted(torch_requests))
+    imports.extend(check_pytorch(prefix, quick, result, check, progress))
     result['package_selection']=package_selection(prefix,imports,records)
     check('effective_package_names',lambda: not result['package_selection']['missing_effective'])
     def record_ok(name, version=None, build=None):
@@ -197,6 +266,8 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
         check('highgui_window',window)
     result['success']=all(v['status'] == 'PASS' or (name == 'reporting' and v['status'] == 'SKIP')
                           for name, v in result['checks'].items())
+    statuses = {row['status'] for row in result['checks'].values()}
+    result['status'] = 'PASS' if result['success'] else 'FAIL' if 'FAIL' in statuses else 'BLOCKED'
     return result
 
 if __name__=='__main__':
