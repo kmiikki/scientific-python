@@ -168,6 +168,28 @@ try {
     $state.approved_lock_sha256 = 'f' * 64
     Check (-not @(Get-ScienceLegacyDisposables $layout $state).Count) 'An unverified legacy directory was offered for cleanup.'
     Write-Host 'PASS legacy work inventory limits and intact evidence'
+
+    $move = $ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Move-ScienceIncompleteLegacyPrefix'
+    }, $true)
+    . ([scriptblock]::Create($move.Extent.Text))
+    Write-ScienceTransactionJson $previous @{schema=1;prefix=$prefix;before=@();after=@(@{name='python'})}
+    Write-ScienceTransactionJson (Join-Path $evidence 'commit-verification.json') @{completed=$false;transaction_state='state-uncertain'}
+    [IO.File]::WriteAllText((Join-Path $prefix 'remaining.txt'), 'partial payload')
+    Check ((Get-ScienceRecoveryStatus $layout (Get-SciencePreparedInstallationState $layout)) -ceq 'unmanaged') 'An unsealed legacy approval authorized recovery.'
+    $state.approved_lock_sha256 = Get-ScienceFileSha256 $previous
+    Write-ScienceTransactionJson $layout.State $state
+    Check ((Get-ScienceRecoveryStatus $layout (Get-SciencePreparedInstallationState $layout)) -ceq 'legacy-incomplete') 'The verified partial 0.9.3 create was not recognized.'
+    $blocked = $false
+    try { Assert-ScienceOwnedPrefix $layout (Get-SciencePreparedInstallationState $layout) } catch { $blocked = $true }
+    Check $blocked 'Partial legacy evidence authorized direct deletion.'
+    Move-ScienceIncompleteLegacyPrefix $layout (Get-SciencePreparedInstallationState $layout)
+    $saved = @(Get-ChildItem -LiteralPath $layout.Root -Filter '.science-legacy-science-*' -Directory -Force)
+    Check ($saved.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $saved[0].FullName 'remaining.txt')) -ceq 'partial payload') 'Legacy recovery did not retain the old payload.'
+    Check ((Get-ScienceRecoveryStatus $layout (Get-SciencePreparedInstallationState $layout)) -ceq 'new') 'Legacy recovery did not free the Science prefix.'
+    Check ([IO.File]::Exists($previous) -and [IO.File]::ReadAllText($sentinel) -ceq 'keep') 'Legacy recovery changed the evidence or sibling.'
+    Write-Host 'PASS verified partial legacy creation is moved aside only after approval'
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }

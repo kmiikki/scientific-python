@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Auto','Home','Safe')][string]$Mode='Auto',[string]$OutputDirectory,[switch]$Deep)
+param([ValidateSet('Auto','Home','Safe')][string]$Mode='Auto',[string]$OutputDirectory,[switch]$Deep,[switch]$Graphical)
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
 Assert-ScienceBundle $PSScriptRoot
 
@@ -9,6 +9,35 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'science-release.ps1')
 . (Join-Path $PSScriptRoot 'science-launcher-common.ps1')
 . (Join-Path $PSScriptRoot 'science-update.ps1')
+if ($Graphical) {
+    if ($Deep) { throw 'Choose Validation or Graphical validation.' }
+    $layout=Resolve-ExistingScienceLayout -Mode $Mode -Interactive
+    if (-not $layout) { Write-Host 'No Science environment was found.'; exit 2 }
+    Assert-ScienceOwnedPrefix $layout (Get-SciencePreparedInstallationState $layout)
+    $python=Join-Path $layout.Science 'python.exe'
+    Assert-ScienceRegularPath $python
+    Assert-ScienceRegularPath $layout.Micromamba
+    if ((Get-ScienceFileSha256 $layout.Micromamba) -cne $ScienceRelease.MicromambaSha256) {
+        throw 'Graphical validation requires the verified Micromamba executable for the selected prefix.'
+    }
+    $output=Join-Path $layout.Root 'science-graphical-validation.json'
+    Assert-ScienceTransactionPath $output
+    $values=@{PATH=(Get-ScienceSpyderPath -OriginalPath $env:Path -Science $layout.Science)
+        MAMBA_ROOT_PREFIX=$layout.Root; CONDA_PKGS_DIRS=$layout.Pkgs
+        MAMBA_EXE=$layout.Micromamba; CONDA_EXE=$layout.Micromamba}
+    $original=@{}
+    try {
+        foreach ($name in $values.Keys) {
+            $original[$name]=[Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $values[$name], 'Process')
+        }
+        $script=Join-Path (Get-ScienceSharedDirectory) 'science_graphical.py'
+        & $python -IB $script --prefix $layout.Science --output $output
+        exit $LASTEXITCODE
+    } finally {
+        foreach ($name in $original.Keys) { [Environment]::SetEnvironmentVariable($name, $original[$name], 'Process') }
+    }
+}
 if (-not $OutputDirectory) { $OutputDirectory=Join-Path $PSScriptRoot ('diagnostics-'+(Get-Date -Format 'yyyyMMdd-HHmmss')) }
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $layout=Resolve-ExistingScienceLayout -Mode $Mode -Interactive
@@ -32,13 +61,7 @@ if ($layout) {
         if ($item.present) { try {$item.sha256=Get-ScienceRecoveryDigest $target}catch{$item.unreadable=$true} }
         $report.gtk += $item
     }
-    $report.opencl=@()
-    foreach ($relative in @('etc\conda\activate.d\khronos-opencl-icd-loader_activate.bat','etc\conda\deactivate.d\khronos-opencl-icd-loader_deactivate.bat','Library\etc\OpenCL\vendors\opencl-helper.bat')) {
-        $target=Join-Path $layout.Science $relative
-        $item=@{file=[IO.Path]::GetFileName($relative);present=(Test-Path -LiteralPath $target)}
-        if ($item.present) { try {$item.sha256=Get-ScienceRecoveryDigest $target}catch{$item.unreadable=$true} }
-        $report.opencl += $item
-    }
+    Write-Host ('OpenCV OpenCL: ' + ($report.opencl | ConvertTo-Json -Compress))
 }
 $report.collection_status='SUCCESS'
 $report.report_exit=if($Deep -and ($report.package_database_status -cne 'PASS' -or $report.runtime_status -cne 'PASS')){1}else{0}

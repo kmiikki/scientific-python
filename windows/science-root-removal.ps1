@@ -6,10 +6,12 @@ function Initialize-ScienceRootNative {
 }
 
 function Get-ScienceRootSnapshot {
-    param([string]$Root)
+    param([string]$Root, [switch]$ShowStatus)
     $result=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
     $pending=New-Object 'Collections.Generic.Stack[string]'
     $pending.Push($Root)
+    $heartbeat=[Diagnostics.Stopwatch]::StartNew()
+    if ($ShowStatus) { Write-Host 'Checking the selected directory and deletion permissions...' }
     while($pending.Count){
         $item=$pending.Pop()
         if($result.Count -ge 300000){throw 'Removal inventory exceeded 300,000 entries.'}
@@ -21,6 +23,10 @@ function Get-ScienceRootSnapshot {
                 foreach($child in [IO.Directory]::EnumerateFileSystemEntries($item)){$pending.Push($child)}
             }
         } finally {$anchor.Dispose()}
+        if ($ShowStatus -and $heartbeat.Elapsed.TotalSeconds -ge 5) {
+            Write-Host "Still checking the selected directory ($($result.Count) entries checked)..."
+            $heartbeat.Restart()
+        }
     }
     return ,$result
 }
@@ -175,7 +181,7 @@ function Get-ScienceTotalRemovalPlan {
         }
     }
     Assert-ScienceRootProcesses $root $layout.Micromamba
-    $snapshot=Get-ScienceRootSnapshot $root
+    $snapshot=Get-ScienceRootSnapshot $root -ShowStatus
     if($state -and $state.root_file_identity -and $state.root_file_identity -cne $snapshot[$root].Substring(0,26)){
         throw 'Root directory identity disagrees with the installer state.'
     }
@@ -226,7 +232,6 @@ function Select-ScienceTotalRoot {
         Write-Host ('[{0}] {1} | environments: {2} | executable verified: {3}' -f ($i+1),$item.Root,($item.Environments -join ', '),$item.VerifiedExecutable)
         if($item.Unknown.Count){Write-Host ('    Unknown: '+($item.Unknown -join '; '))}
     }
-    foreach($path in $Inventory.External){Write-Host "Preserve external registered environment: $path"}
     $answer=([string](& $Reader "Select Micromamba directory [$default]; 0 cancels")).Trim()
     if(-not $answer){$answer=[string]$default}
     if($answer -eq '0'){return $null}
@@ -255,10 +260,16 @@ function Invoke-ScienceTotalRemoval {
             $lease=[IO.File]::Open($lockPath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
         }
         $order=@($plan.Files.Keys | Where-Object {$_ -ine $Approved.Root -and $_ -ine $lockPath} | Sort-Object -Property Length -Descending)
+        $heartbeat=[Diagnostics.Stopwatch]::StartNew()
+        Write-Host "Removing $($plan.Files.Count) entries in the selected directory..."
         foreach($path in $order){
             $failed=$path
             [ScienceRootNative]::Remove($path,$plan.Files[$path],$plan.Files)
             $seen.Add($path)
+            if ($heartbeat.Elapsed.TotalSeconds -ge 5) {
+                Write-Host "Removed $($seen.Count) of $($plan.Files.Count) directory entries..."
+                $heartbeat.Restart()
+            }
         }
         if($lease){
             $lease.Dispose();$lease=$null;$failed=$lockPath

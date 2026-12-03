@@ -80,6 +80,19 @@ class NativeFixture(unittest.TestCase):
             self.skipTest('Micromamba executable unavailable')
         self.config['Channels'] = [fixture_channel(self.work, self.config)]
 
+    def test_only_a_verified_disabled_spyder_descriptor_explains_the_unlink_warning(self):
+        menu = self.prefix / 'Menu'
+        menu.mkdir(parents=True)
+        backup = menu / 'spyder-menu.json.bak'
+        expected = b'{"menu_items":[]}'
+        backup.write_bytes(expected)
+        record = {'paths_data': {'paths': [{'_path': 'Menu/spyder-menu.json', 'path_type': 'hardlink',
+                  'sha256_in_prefix': hashlib.sha256(expected).hexdigest()}]}}
+        self.assertTrue(m.disabled_spyder_menu(self.prefix, record))
+        backup.write_bytes(b'changed')
+        self.assertFalse(m.disabled_spyder_menu(self.prefix, record))
+        self.assertFalse(m.disabled_spyder_menu(self.prefix, {}))
+
     def execute(self, answer):
         def native(argv, env, fd):
             self.assertNotIn('--yes', argv)

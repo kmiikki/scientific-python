@@ -1,13 +1,15 @@
-# Standalone Windows Spyder launcher repair
+# Windows Spyder launcher repair
 
-Use the launcher repair when the selected Science environment is present but its Spyder script, command or desktop shortcut needs attention. Close Spyder and its kernels and deactivate the environment first. From the extracted source tree under the original Windows user account, inspect Home or substitute `Safe` for the other layout.
+Use **L — Repair Spyder launchers** in `00-START-HERE.cmd` when the selected working environment's Spyder script, command or desktop shortcut needs attention. Close Spyder and its kernels and deactivate the environment first. The repair uses the current user's Windows Desktop Known Folder, including a OneDrive-managed Desktop. Confirm the selected paths in the same Windows account that will use Spyder.
+
+Maintainers can inspect the same operation from the extracted source tree. Specify `Safe` instead of `Home` for that layout.
 
 ```powershell
 .\windows\09-repair-launchers.ps1 -Mode Home
 .\windows\09-repair-launchers.ps1 -Mode Home -Apply
 ```
 
-The check displays the selected prefix and exact launcher paths. `-Apply` requires an interactive confirmation. The repair validates recorded installer ownership, Science Python and Spyder executables, Micromamba's release checksum and any existing desktop shortcut. It locks and rechecks the selected root before applying. The action only updates the launcher files shown in the preview.
+The check displays the selected prefix and exact launcher paths. `-Apply` requires an interactive confirmation. The repair validates recorded installer ownership, Science Python and Spyder executables, Micromamba's release checksum and any existing desktop shortcut. It locks and rechecks the selected root before applying. A verified shortcut already targeting this layout can be reused. A conflicting shortcut remains in place for you to review.
 
 ## Maintainer notes
 

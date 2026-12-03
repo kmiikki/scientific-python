@@ -27,6 +27,41 @@ function Get-ScienceLegacyDisposables {
     }
 }
 
+function Move-ScienceIncompleteLegacyPrefix {
+    param($Layout, $State)
+    if (-not (Test-ScienceInteractiveConfiguration)) { throw 'Legacy recovery requires an interactive console.' }
+    if ([IO.Path]::GetFullPath($Layout.Science) -ine [IO.Path]::GetFullPath((Join-Path $Layout.Root 'envs/science'))) {
+        throw 'Unexpected Science prefix.'
+    }
+    Assert-ScienceNotInUse $Layout
+    $identity = Get-SciencePrefixIdentity $Layout
+    $destination = Join-Path $Layout.Root ('.science-legacy-science-' + [Guid]::NewGuid().ToString('N'))
+    Write-Host "Preserve the incomplete prefix at: $destination"
+    if ((Read-Host 'Move this Science prefix aside so it can be recreated? [y/N]').Trim() -notmatch '^(?i:y|yes)$') {
+        Write-Host 'Legacy recovery cancelled.'
+        return
+    }
+    $leasePath = Join-Path $Layout.Root '.science-update.lock'
+    Assert-ScienceTransactionPath $leasePath
+    $lease = [IO.File]::Open($leasePath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $current = Get-SciencePreparedInstallationState $Layout
+        if ($current.approved_transaction -cne $State.approved_transaction -or
+            $current.approved_lock_sha256 -cne $State.approved_lock_sha256 -or
+            (Get-ScienceRecoveryStatus $Layout $current) -cne 'legacy-incomplete' -or
+            -not $identity -or (Get-SciencePrefixIdentity $Layout) -cne $identity) {
+            throw 'Legacy evidence or directory identity changed after review.'
+        }
+        Assert-ScienceNotInUse $Layout
+        Assert-ScienceTransactionPath $destination
+        [IO.Directory]::Move($Layout.Science, $destination)
+        $current | Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'legacy-preserved' -Force
+        Write-ScienceTransactionJson $Layout.State $current
+        Write-Host "Preserved legacy prefix: $destination"
+        Write-Host 'Use Install/update to create its replacement.'
+    } finally { $lease.Dispose() }
+}
+
 $layout = Resolve-ExistingScienceLayout -Mode $Mode -Interactive
 if (-not $layout) {
     Write-Host 'No Science environment was found in the selected layout.'
@@ -45,15 +80,35 @@ try {
         foreach ($entry in $legacy) { Write-Host ('Retained legacy evidence: ' + $entry.FullName) }
     }
     switch ($status) {
-        { $_ -in 'interrupted-create','legacy-incomplete' } {
+        'legacy-incomplete' {
+            if (Test-ScienceLegacyEmptyPrefix $layout $state) {
+                Write-Host 'Remove the verified empty prefix and use Install/update to recreate it.'
+                if ($Apply) { & (Join-Path $PSScriptRoot '04-remove-science.ps1') -Mode $layout.Mode; exit $LASTEXITCODE }
+            } else {
+                Write-Host 'Move the incomplete prefix aside before using Install/update to recreate it.'
+                if ($Apply) { Move-ScienceIncompleteLegacyPrefix $layout $state }
+            }
+        }
+        'interrupted-create' {
             Write-Host 'Remove the owned incomplete prefix and use Install/update to create its replacement.'
-            if ($Apply) { & (Join-Path $PSScriptRoot '04-remove-science.ps1') -Mode $layout.Mode }
+            if ($Apply) { & (Join-Path $PSScriptRoot '04-remove-science.ps1') -Mode $layout.Mode; exit $LASTEXITCODE }
         }
         'interrupted-update' {
             Write-Host 'Review an in-place native reinstallation of the configured packages.'
             if ($Apply) {
                 if (-not (Test-ScienceInteractiveConfiguration)) { throw 'Native recovery requires an interactive console.' }
                 & (Join-Path $PSScriptRoot '02-install-science.ps1') -Mode $layout.Mode -Repair
+                exit $LASTEXITCODE
+            }
+        }
+        'finalization-pending' {
+            Write-Host "Verified packages are present. Resume installer finalization at $($state.finalization_stage)."
+            if ($Apply) {
+                if (-not (Test-ScienceInteractiveConfiguration)) { throw 'Finalization requires an interactive console.' }
+                if ((Read-Host 'Complete installer setup now? [y/N]').Trim() -match '^(?i:y|yes)$') {
+                    & (Join-Path $PSScriptRoot '02-install-science.ps1') -Mode $layout.Mode -FinalizeOnly
+                    exit $LASTEXITCODE
+                }
             }
         }
         'corrupt' {

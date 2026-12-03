@@ -99,47 +99,46 @@ function Get-ScientificPythonSpyderLauncherPaths {
         $Layout
     )
 
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    if ([string]::IsNullOrWhiteSpace($desktop)) {
-        $desktop = Join-Path $HOME 'Desktop'
-    }
+    $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
 
     [pscustomobject]@{
         Script   = Join-Path $Layout.Root 'start-spyder.ps1'
         Command  = Join-Path $Layout.Bin 'science-spyder.cmd'
-        Shortcut = Join-Path $desktop 'Scientific Python science - Spyder.lnk'
+        Shortcut = if ($desktop) { Join-Path $desktop 'Scientific Python science - Spyder.lnk' }
     }
+}
+
+function Assert-ScienceUserIntegrationPath {
+    param([string]$Path)
+    if (-not [IO.Path]::IsPathRooted($Path)) { throw 'Windows did not report an absolute integration path.' }
+    . (Join-Path $PSScriptRoot 'science-root-removal.ps1')
+    Initialize-ScienceRootNative
+    [ScienceRootNative]::CheckIntegrationFile($Path)
+}
+
+function Get-ScientificPythonSpyderShortcutArguments {
+    param([string]$LauncherScript)
+    return '-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $LauncherScript + '"'
 }
 
 function Test-ScientificPythonSpyderShortcut {
     param(
-        [Parameter(Mandatory=$true)]
+        [AllowNull()]
         [string]$ShortcutPath,
 
         [Parameter(Mandatory=$true)]
         [string]$LauncherScript
     )
 
-    if (-not (Test-Path -LiteralPath $ShortcutPath -PathType Leaf)) {
-        return $false
-    }
-
     try {
+        if (-not $ShortcutPath) { return $false }
+        Assert-ScienceUserIntegrationPath $ShortcutPath
+        if (-not [IO.File]::Exists($ShortcutPath)) { return $false }
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($ShortcutPath)
-
-        $targetOk = (
-            -not [string]::IsNullOrWhiteSpace([string]$shortcut.TargetPath) -and
-            [System.IO.Path]::GetFileName([string]$shortcut.TargetPath) -ieq 'powershell.exe'
-        )
-
-        $args = [string]$shortcut.Arguments
-        $scriptOk = (
-            -not [string]::IsNullOrWhiteSpace($args) -and
-            $args.IndexOf($LauncherScript, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        )
-
-        return ($targetOk -and $scriptOk)
+        $target = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        return ($shortcut.TargetPath -ieq $target -and
+            $shortcut.Arguments -ieq (Get-ScientificPythonSpyderShortcutArguments $LauncherScript))
     }
     catch {
         return $false

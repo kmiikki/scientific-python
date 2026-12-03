@@ -4,7 +4,11 @@
 
 Scientific Python 0.9.4 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. Physical Windows installation, UAC, NTFS and GUI acceptance, and the full native Ubuntu acceptance runs are separate from synthetic and portable development tests. Earlier releases' results establish behavior only for the tested releases and machines. [Current results and historical scope](testing.md)
 
-Windows Unicode paths, long paths, Home/Safe, desktop shortcuts, OpenCL and the native MSVC/SDK toolchain need acceptance in the actual user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
+Windows Unicode paths, the Home/Safe and UAC flows, launch from the synced desktop and the Windows MSVC/SDK toolchain require acceptance in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
+
+The qualified Windows OpenCV 5.1 Qt6 build has OpenCL compiled out. Availability and enablement depend on the resolved build and driver. RC2 restores legacy hooks only when it can verify the applicable loader build and original bytes. If it reports an unfamiliar loader or modified hook, keep the files and review the reported state before retrying.
+
+Micromamba 2.10.0 can report a shortcut unlink warning on Ubuntu when the Spyder package post-link has moved its own descriptor to `Menu/spyder-menu.json.bak`. GNOME and XDG Desktop integration is installed separately using the existing Scientific Python launchers. Use Diagnostics and the native exit status to assess an Update. [Micromamba unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp)
 
 ## Configuration and package management
 
@@ -23,3 +27,5 @@ An available solver result and a working CUDA binary do not establish PTX JIT co
 Use **D — Diagnostics** and include the platform, installer version, action, package-manager result and exact failure message. Review logs before sharing and remove private paths, credentials, channel secrets and project data. Retain the selected prefix and earlier recovery evidence if ownership or completeness is uncertain. [Diagnostics and recovery](package-recovery.md)
 
 DirectShow device names and V4L2 capture nodes vary by device and backend. Keep the hardware result separate from the installer result. [Camera testing](camera-testing.md)
+
+Graphical validation uses a logged-in desktop. The PySide6 case needs that optional binding and the Plotly, PDF and HTML display cases need Chromium, Chrome or Edge. Record unavailable cases as skipped, and run any needed case once its dependency is available. [Graphical validation](testing.md#test-levels)

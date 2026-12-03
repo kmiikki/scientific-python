@@ -1,5 +1,54 @@
 # Testing and acceptance
 
+## 0.9.4 RC2 verification
+
+The RC2 task starts from `889711c55b1cd444f7ed15c4813daf62d1e37dc4`. It covers Windows hook finalization, OneDrive integration, interrupted 0.9.3 ownership recovery, the Ubuntu shortcut and ownership reports, retirement of the installer OpenCL patch, visible validation, Total Remove progress and source-based distribution builds. The changes preserve Micromamba's native plan, approval, cache and transaction. The scoped Conda fallback remains available for CEP 46 / CUDA.
+
+### Test levels
+
+| Level | How it runs | Result |
+|---|---|---|
+| Quick Check | Automatic after install or Update when finalization runs | Selected imports, package and interpreter identity, runtime smoke |
+| V — Validation | User starts it from either menu | Automatic package metadata, payload and runtime checks, including video, PDF/HTML generation and a Spyder kernel restart |
+| G — Graphical validation | User starts it from a desktop terminal | Visible Matplotlib QtAgg sine curve, HighGUI image and toolbar, moving OpenCV test image, PyQt5, PySide6, QtWebEngine, Plotly 3D, Spyder editor/IPython, Help and Debugger, and PDF and HTML display |
+
+Use the instructions printed before each window and answer after closing it. The report at `<root>/science-graphical-validation.json` records worker execution, automatic results and user observations. A skipped case remains **SKIP**, and the aggregate stays **MANUAL VERIFICATION REQUIRED** when observations are incomplete. Spyder's editor/kernel, Help and Debugger confirmations in **G** are user observations. The separate [desktop regression](../tests/spyder_desktop_acceptance.py) automates them on an isolated profile. Chromium, Chrome or Edge can display the browser examples with a temporary profile. PySide6 can be skipped when it is absent from the selected prefix.
+
+### Native evidence supplied for the starting revision
+
+| Platform | Recorded result on 3 December 2026 |
+|---|---|
+| Windows 11 x64 | Micromamba installed 505 packages in 352.4 s and ran an unchanged Update in 32.6 s. All 45 default requests, PyTorch 2.15.0 CPU, Python 3.14.10 and OpenCV 5.1.0 were present. Runtime Quick Check, Spyder, IPython, Matplotlib QtAgg, OpenCV Qt6 HighGUI, Help and an independent application passed. Hook finalization failed with an empty Path. Standalone launcher repair rejected the synchronized Desktop path. Approved Total Remove processed 131,396 entries. |
+| Ubuntu desktop | Three packages updated in 27.3 s. Spyder 6.1.9, OpenCV 5.1.0 and IPython worked. The console reported the missing package shortcut descriptor and invalid ownership receipt while the package-state summary said `ready`. |
+
+### Findings and RC2 checks
+
+| Finding | Cause and correction | RC2 evidence |
+|---|---|---|
+| Windows PowerShell hook | PowerShell variable names are case-insensitive. The local solver variable `$profile` shadowed `$PROFILE` when the caller's finalization callback ran. Rename it to `$solverSpecs`. Save the exact phase and error location, and offer finalization-only recovery for verified packages. | The callback regression reproduced the failure on Windows PowerShell 5.1 before the fix. In an isolated Windows prefix with 508 real package records, the production callback completed in finalization-only mode and after a native no-change Update. Native Update package phase 73.7 s, including the solve. |
+| Windows OneDrive launcher repair | The generic package-root path guard rejected all reparse attributes, including Cloud Files placeholders in Known Folders. Check Cloud Files tags only for profile and shortcut integration. Verify any existing shortcut's exact target and arguments before publishing. | The real Windows Desktop was reparse-tagged and passed the read-only integration check. Profile writes and a real Shell Link were tested in private directories with spaces. Launch from the user's synced Desktop remains a manual check. |
+| Incomplete Windows 0.9.3 create and removal | The old detector allowed only an empty `conda-meta` skeleton. A partially linked prefix lacked the new ownership marker. Sealed fresh-install evidence with incomplete verification now supports a separately approved move aside, with the original content retained. Executable removal still requires the separate executable signature and shared-use checks. | The reported legacy transaction had an empty before inventory, 505 planned records and `completed=false` with `state-uncertain`. The real prefix was subsequently removed through Total Remove. RC2 regressions recreate that receipt shape with partial files, a mismatched seal and a neighboring environment. The original executable receipt's failing field is unknown. |
+| Ubuntu Spyder shortcut unlink | The Spyder package post-link can rename `Menu/spyder-menu.json` to `.json.bak`. Micromamba 2.10.0 attempts removal from the original metadata path. RC2 disables package-created links and explains the warning when the backup matches the installed record. The existing GNOME/XDG integration stays in use. | The upstream unlink implementation confirms the missing-descriptor path. Verify the update of a live Spyder package and integrated desktop launchers on Ubuntu. [Micromamba 2.10.0 unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp) |
+| Ubuntu ownership and status | The old ownership exception combined invalid phase and executable-path checks. The summary read package state independently of finalization. RC2 validates the executable path before writing a receipt, reports the failing field and holds the state at `finalization_pending` during launcher/runtime setup. | Fixtures cover invalid phase, relative executable path and recovery classification across setup. The original sanitized report lacked receipt values, so the exact invalid field from that run remains open. |
+| Windows OpenCL patch | The old workaround protected the loader's Windows activation and vendor-file handling. OpenCV 5.1.0 Qt6 in the qualified build has OpenCL compiled out. RC2 removes patch application and restores checksum-verified stock hooks for the qualified legacy build. | The fresh isolated prefix used stock hooks. Compile support, runtime availability and enablement were all false. Runtime Validation, stock activation, QtAgg, Qt HighGUI, Spyder's editor and connected IPython passed. A separate native test applied the historical patch to authentic loader files and verified the restored stock checksums. |
+| Total Remove | The long inventory and deletion had sparse status output. Earlier preview text could call a selected registration external and later list it for removal. Use the actual plan for registry output and show progress during existing work. | Removal checks cover selected-root scope, refusal, preservation and approval. Repeat the large native run during practical acceptance. |
+
+### Regression execution
+
+- **Windows 11 x64 / Windows PowerShell 5.1.** All ten fixture suites passed, including 14 launcher cases using real Windows Shell Links and a redirected Desktop fixture, 23 removal-menu cases and 11 native whole-root fixture groups. The tests used local temporary files because the synced source checkout has Cloud Files attributes. The test process used the same process-only execution-policy bypass as the Windows start script. An early revision assertion and the launcher fixture's Auto layout stub were corrected.
+- **Linux under WSL.** The automated suite ran 149 cases with Python 3.12.16 and verified Micromamba 2.10.0. It passed 147 and skipped the PowerShell-dependent check and the native Qt/Fontconfig case. The WSL host distribution was Ubuntu 22.04. A separate Ubuntu 24.04 userspace attempt stopped at WSL's unavailable user namespace. The first run exposed a preview expectation that needed to account for progress output and an interaction check that ran after the host-version guard.
+- **Windows stock activation and Spyder.** The first IPython command-line probe hit PowerShell quote handling. The same computation passed from a synthetic script. The isolated Spyder GUI regression initially failed with a missing short Temp path, then timed out waiting for the window. The fixture now supplies a private kernel environment and waits for the visible window. The Debugger test had requested debugging before the preceding F5 command returned to the IPython prompt. Spyder discards requests while the console is busy. After waiting for the prompt, the isolated desktop regression passed all seven groups, including the editor, connected IPython, breakpoint/step/continue, QtWebEngine Help, kernel restart and clean shutdown. The separate automatic runtime probe passed kernel startup, execution and restart.
+- **Windows installed payload.** The full installed-prefix scans were stopped while still running. The targeted native check read 121 installed hashes across OpenCV, its Python binding and the OpenCL loader with zero differences. It reported 11 entries outside the verified hash scope. The path guard now uses filesystem metadata directly and still rejects reparse paths for payload, package and removal operations.
+- **Distributions.** Source and platform manifests, all three ZIPs and their SHA-256 sidecars passed verification. The extracted candidate passed its audit and five distribution tests. Rebuilding from that extracted source produced byte-identical archives on the same build runtime.
+
+### Remaining acceptance
+
+- **Windows 11 MANUAL VERIFICATION REQUIRED.** Run the extracted ZIP through the ordinary user's menu in OneDrive Documents and Desktop. Check true fresh finalization, **L**, the actual shortcut launch and the full **G** sequence. Repeat Home/Safe, separate UAC, the complete **V** payload scan and a disposable large Total Remove. Use the installer bundle in a local directory.
+- **Ubuntu 24.04/26.04 native desktop NOT TESTED for RC2.** Run a fresh install and Update on a disposable prefix, exercise **R**, check the native package receipt and test GNOME, XDG Desktop, **V** and **G**. Record any recurrence of the shortcut warning and any invalid receipt field.
+- Native CUDA, Windows MSVC/SDK, physical cameras and the affected Ubuntu Fontconfig desktop configuration require separate coverage if applicable. [Native acceptance checklist](release-checklist.md#native-acceptance-checklist)
+
+The [development handoff](release-checklist.md#continue-development) and [ZIP build steps](release-checklist.md#build-and-verify-local-zips) are in the release checklist. The detailed 0.9.4 baseline results follow.
+
 ## 0.9.4 development verification
 
 The installer tests use disposable package-manager roots and synthetic data. Validation of the full scientific environment and site-specific desktop or hardware checks use the separate [native acceptance checklist](release-checklist.md#native-acceptance-checklist).
@@ -110,7 +159,7 @@ Look for `00:00` when the approved phase starts. In the simulator, `00:05` and `
 
 Integrated v0.9.2 installation, update and removal under native Windows PowerShell 5.1 remain **PENDING**. The earlier Windows camera test is recorded separately below.
 
-Use a verified ZIP and an approved disposable Home or Safe layout. Install and update the same Science environment. Check the package phase, first Spyder console, OpenCL/FFV1 and the HDF5 compatibility sample. Keep a sentinel environment beside Science. Use **5 — Remove Science environment** and verify that Micromamba and the sentinel remain. Test **M — Remove Micromamba installed by Scientific Python** only with a disposable installer-owned executable and matching receipt. Use **6 — Total Remove** only on a disposable directory, with a second directory and an external file to preserve. Verify the selected directory and its arbitrary contents disappear while those external targets remain.
+Use a verified ZIP and an approved disposable Home or Safe layout. Install and update the same Science environment. Check the package phase, first Spyder console, OpenCL/FFV1 and the HDF5 compatibility sample. Keep a sentinel environment beside Science. For the current menu keys and removal targets see the [Windows maintenance guide](windows-installation.md#configuration-and-maintenance).
 
 ## v0.9.1 camera hardware acceptance
 

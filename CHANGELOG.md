@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.4 RC2 development candidate
+
+- Fix Windows PowerShell profile scope during install and Update. Recovery can finish a verified package transaction without a reinstall and Diagnostics identifies the failing stage and source line.
+- Use the Windows user Desktop Known Folder and recognize Cloud Files attributes on launcher and profile paths. Restore **L — Repair Spyder launchers** and preserve existing foreign shortcuts.
+- Recognize a sealed incomplete 0.9.3 Windows create. Offer an approved move aside for partially populated prefixes. On Ubuntu, report pending finalization independently of the package database and identify invalid ownership receipt fields.
+- Retire the installer OpenCL workaround and restore known originals on legacy prefixes. Diagnostics and Validation report OpenCV's compile flag, runtime availability and enable state independently.
+- Add **G — Graphical validation** on both platforms. Keep Quick Check and **V — Validation** automatic. Align the removal menu keys and show progress during Total Remove.
+- Build and checksum each platform ZIP and the complete RC2 source candidate. See the [RC2 verification and handoff](docs/testing.md#094-rc2-verification).
+
 ## 0.9.4 development
 
 - Return the installer to a Micromamba frontend. Micromamba shows and confirms its actual plan and uses its normal cache, package validation and progress. Remove the installer-managed archive staging, private transaction channels, offline locked replays and Windows package transaction timeout.

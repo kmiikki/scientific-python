@@ -1,13 +1,14 @@
-"""Run from an activated Linux Science Python in a graphical desktop session.
+"""Run from an activated Science Python in a graphical desktop session.
 
 Uses a private home, Spyder profile, working directory and synthetic script.
 The frontend, editor, F5 run action, debugger, QtWebEngine and kernel are real.
 """
+import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
-import resource
 import shutil
 import signal
 import subprocess
@@ -16,25 +17,36 @@ import tempfile
 import time
 import traceback
 
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('science_graphical', ROOT / 'shared/science_graphical.py')
+graphical = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(graphical)
+
 
 def drive(folder):
-    sys.argv = [str(Path(sys.prefix) / 'bin/spyder'), '--new-instance']
-    from spyder.config.manager import CONF
+    sys.argv = ['spyder', '--new-instance']
+    CONF = graphical.configure_spyder()
     CONF.set('main', 'prompt_on_exit', False)
-    CONF.set('main', 'check_updates_on_startup', False)
     CONF.set('main', 'show_internal_errors', False)
-    CONF.set('main', 'single_instance', False)
+    CONF.set('debugger', 'pdb_stop_first_line', False)
     from qtpy.QtCore import QTimer
     from qtpy.QtWidgets import QApplication
     from qtpy.QtWebEngineWidgets import QWebEngineView
     from spyder.app.mainwindow import MainWindow
     from spyder.app.start import main
     from spyder.api.plugins import Plugins
+    from spyder.plugins.ipythonconsole.widgets.client import ClientWidget
     results = {}
     report = folder / 'results.json'
     def record(name, value):
         results[name] = value
         report.write_text(json.dumps(results, indent=2))
+    show_error = ClientWidget.show_kernel_error
+    def report_kernel_error(client, error):
+        record('kernel_start_error', str(error))
+        print('Spyder reported a kernel start error.', flush=True)
+        return show_error(client, error)
+    ClientWidget.show_kernel_error = report_kernel_error
     original = MainWindow.__init__
     def initialize(window, *args, **kwargs):
         original(window, *args, **kwargs)
@@ -67,7 +79,7 @@ def drive(folder):
             assert 'total = a + b' in editor.get_current_editor().toPlainText()
             editor.get_current_editor().setFocus()
             executor.run_action.trigger()
-            yield 'editor Run file / F5', ran.is_file
+            yield 'editor Run file / F5 and return to the prompt', lambda: ran.is_file() and not shell()._executing
             assert ran.read_text() == '42'
             record('editor_run', 'PASS')
             ran.unlink()
@@ -77,7 +89,9 @@ def drive(folder):
             editor.get_current_editor().setFocus()
             executor.run_file(selected_executor=Plugins.Debugger)
             def stopped_at(line):
-                return shell().is_waiting_pdb_input() and shell().get_pdb_last_step() == (str(script), line)
+                filename, actual_line = shell().get_pdb_last_step()
+                return (shell().is_waiting_pdb_input() and filename is not None
+                        and Path(filename).resolve() == script.resolve() and actual_line == line)
             yield 'debugger breakpoint at line 3', lambda: stopped_at(3)
             debug.get_widget().debug_command('next')
             yield 'debugger next at line 4', lambda: stopped_at(4)
@@ -131,9 +145,14 @@ def drive(folder):
                     QApplication.instance().quit()
             timer.timeout.connect(advance)
             timer.start(150)
-        window.sig_setup_finished.connect(lambda: QTimer.singleShot(1000, start))
+        def wait_for_window():
+            if window.is_setting_up or not window.isVisible():
+                QTimer.singleShot(200, wait_for_window)
+            else:
+                start()
+        QTimer.singleShot(1000, wait_for_window)
     MainWindow.__init__ = initialize
-    sys.argv = [str(Path(sys.prefix) / 'bin/spyder'), '--new-instance']
+    sys.argv = ['spyder', '--new-instance']
     main()
 
 
@@ -142,46 +161,54 @@ def main():
         drive(Path(sys.argv[2]))
         return 0
     prefix = Path(sys.prefix)
-    if not (prefix / 'bin/spyder').is_file():
+    windows = os.name == 'nt'
+    if not (prefix / ('Scripts/spyder.exe' if windows else 'bin/spyder')).is_file():
         raise SystemExit('Run with the Science Python interpreter.')
     with tempfile.TemporaryDirectory(prefix='science-desktop-acceptance-') as name:
         work = Path(name)
         home = work / 'home'
         home.mkdir()
-        source_cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'fontconfig'
-        copied = home / '.cache/fontconfig'
-        copied.mkdir(parents=True)
-        inventory = hashlib.sha256()
-        for source in sorted(source_cache.glob('*.cache-*')):
-            destination = copied / source.name
-            if source.is_symlink():
-                link = os.readlink(source)
-                if Path(link).name != link or '.cache-' not in link:
-                    raise RuntimeError('External cache symlink in the input snapshot.')
-                destination.symlink_to(link)
-            elif source.is_file():
-                shutil.copy2(source, destination)
-                inventory.update(source.name.encode() + b'\0' + destination.read_bytes())
-        print('Copied user Fontconfig snapshot:', len(list(copied.iterdir())), inventory.hexdigest(), flush=True)
-        env = dict(os.environ, HOME=str(home), SPYDER_CONFDIR=str(home / 'profile'),
-                   XDG_CONFIG_HOME=str(home / '.config'), XDG_CACHE_HOME=str(home / '.cache'),
-                   XDG_DATA_HOME=str(home / '.local/share'), XDG_STATE_HOME=str(home / '.local/state'),
-                   TMPDIR=str(work), IPYTHONDIR=str(home / '.ipython'), JUPYTER_CONFIG_DIR=str(home / '.jupyter'),
-                   MPLCONFIGDIR=str(home / '.config/matplotlib'), CONDA_PREFIX=str(prefix),
-                   PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1', QT_API='pyqt5',
-                   PATH=str(prefix / 'bin') + os.pathsep + os.environ['PATH'])
-        env.pop('PYTHONPATH', None)
+        env = graphical.isolated_environment(home)
+        if not windows:
+            import resource
+            source_cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'fontconfig'
+            copied = Path(env['XDG_CACHE_HOME']) / 'fontconfig'
+            copied.mkdir()
+            inventory = hashlib.sha256()
+            for source in sorted(source_cache.glob('*.cache-*')):
+                destination = copied / source.name
+                if source.is_symlink():
+                    link = os.readlink(source)
+                    if Path(link).name != link or '.cache-' not in link:
+                        raise RuntimeError('External cache symlink in the input snapshot.')
+                    destination.symlink_to(link)
+                elif source.is_file():
+                    shutil.copy2(source, destination)
+                    inventory.update(source.name.encode() + b'\0' + destination.read_bytes())
+            print('Copied user Fontconfig snapshot:', len(list(copied.iterdir())), inventory.hexdigest(), flush=True)
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        bin_paths = (prefix, prefix / 'Scripts', prefix / 'Library/bin') if windows else (prefix / 'bin',)
+        env.update(CONDA_PREFIX=str(prefix), PYTHONDONTWRITEBYTECODE='1', QT_API='pyqt5',
+                   PATH=os.pathsep.join([*map(str, bin_paths), env['PATH']]))
         env.pop('FONTCONFIG_FILE', None)
         env.pop('FONTCONFIG_PATH', None)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        process = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--child', str(work)],
-                                   cwd=work, env=env, start_new_session=True)
-        try:
-            code = process.wait(160)
-        finally:
-            try: os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError: pass
-            process.wait(10)
+        with graphical.windows_job() if windows else contextlib.nullcontext() as attach:
+            process = subprocess.Popen([sys.executable, '-IB', str(Path(__file__).resolve()), '--child', str(work)],
+                                       cwd=work, env=env, start_new_session=not windows)
+            try:
+                if attach:
+                    attach(process)
+                code = process.wait(160)
+            except subprocess.TimeoutExpired:
+                print('Spyder desktop regression timed out.', flush=True)
+                code = 1
+            finally:
+                if windows and process.poll() is None:
+                    process.kill()
+                if not windows:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGTERM)
+                process.wait(10)
         path = work / 'results.json'
         results = json.loads(path.read_text()) if path.exists() else {}
         print(json.dumps(results, indent=2), flush=True)

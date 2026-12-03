@@ -162,7 +162,7 @@ try {
         }
     }
     Test-Case 'entry-error-preferences-and-helper-functions-are-real-statements' {
-        foreach($name in @('01-prepare-windows.ps1','02-install-science.ps1','04-remove-science.ps1','05-remove-micromamba.ps1','patch-opencl.ps1','spyder-launcher.ps1')) {
+        foreach($name in @('01-prepare-windows.ps1','02-install-science.ps1','04-remove-science.ps1','05-remove-micromamba.ps1','09-repair-launchers.ps1','spyder-launcher.ps1')) {
             $path=Join-Path (Join-Path $root 'windows') $name
             $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
             $assignments=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$ErrorActionPreference'},$false))
@@ -285,7 +285,7 @@ try {
             $release=Get-ScienceEffectiveRelease
             $ubuntu=Get-Content -LiteralPath (Join-Path $root 'linux/science-installer-release.json') -Raw | ConvertFrom-Json
             Assert-True ($release.InstallerVersion -ceq '0.9.4' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
-            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 2)
+            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 3)
             Assert-True ($release.ScientificPackages -ccontains 'pytorch=*=cpu*')
             Assert-True ((Hash-File $path) -eq $before)
         } finally {$env:LOCALAPPDATA=$previousLocal}

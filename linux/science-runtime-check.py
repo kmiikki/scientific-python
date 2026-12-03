@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import traceback
 
 BUNDLE = Path(__file__).resolve().parent
@@ -218,47 +217,8 @@ def videos(prefix):
 
 
 def kernel(prefix, graphical=False):
-    from jupyter_client import KernelManager
-    with tempfile.TemporaryDirectory(prefix='science-kernel-') as tmp:
-        env = os.environ.copy()
-        env.update(IPYTHONDIR=tmp, JUPYTER_CONFIG_DIR=tmp, JUPYTER_RUNTIME_DIR=tmp, MPLCONFIGDIR=tmp)
-        manager = KernelManager()
-        manager.kernel_spec.argv = [str(prefix / 'bin/python'), '-m', 'spyder_kernels.console', '-f', '{connection_file}']
-        client = None
-        try:
-            manager.start_kernel(env=env, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            client = manager.client()
-            client.start_channels()
-            client.wait_for_ready(timeout=80)
-            code = "import sys, os, shutil, pathlib, numpy, cv2\np=pathlib.Path(sys.prefix).resolve()\nassert p == pathlib.Path(" + repr(str(prefix)) + ").resolve()\nassert pathlib.Path(os.environ['CONDA_PREFIX']).resolve() == p\nassert pathlib.Path(shutil.which('ffmpeg')).resolve() == p/'bin/ffmpeg'\nassert pathlib.Path(shutil.which('ffprobe')).resolve() == p/'bin/ffprobe'\nassert cv2.__version__.startswith('5.')\nassert int(numpy.arange(5).sum())==10"
-            def execute_checked(source):
-                message_id = client.execute(source)
-                deadline = time.monotonic() + 60
-                while time.monotonic() < deadline:
-                    reply = client.get_shell_msg(timeout=max(.1, deadline - time.monotonic()))
-                    if reply['parent_header'].get('msg_id') == message_id:
-                        require(reply['content'].get('status') == 'ok', 'Kernel execution failed')
-                        return
-                raise RuntimeError('Kernel execution timed out')
-
-            if graphical:
-                # The supported combined operating mode must also work inside the
-                # Spyder kernel, with the imports and event loop of that process.
-                source = repr(str(Path(__file__).resolve()))
-                code += ("\nimport importlib.util\ns = importlib.util.spec_from_file_location('science_probe', "
-                         + source + ")\nr = importlib.util.module_from_spec(s)\ns.loader.exec_module(r)"
-                         + "\nassert r.gui(p)['opencv_highgui_window']")
-            execute_checked(code + "\nscience_restart_marker = True")
-            manager.restart_kernel(now=True)
-            client.wait_for_ready(timeout=80)
-            execute_checked("assert 'science_restart_marker' not in globals()\n" + code)
-        finally:
-            if client is not None:
-                client.stop_channels()
-            if manager.has_kernel:
-                manager.shutdown_kernel(now=True)
-    return {'first_start': True, 'python_in_science': True, 'ffmpeg_in_science': True, 'ffprobe_in_science': True,
-            'spyder_kernels_console': True, 'restart_and_execute': True, 'combined_gui_tested': graphical}
+    source = Path(__file__).resolve() if graphical else None
+    return package_report_tools().spyder_kernel_probe(prefix, graphical_source=source)
 
 
 def gui(prefix):
@@ -289,8 +249,13 @@ def gui(prefix):
     return {'qt_matplotlib': True if figure is not None else 'SKIP: not requested', 'opencv_highgui_window': True, 'platform_forced': False}
 
 
+def opencl(prefix):
+    import cv2
+    return package_report_tools().opencv_opencl(cv2, prefix)
+
+
 STAGES = {'identity': identity, 'packages': packages, 'reporting': reporting, 'video_capabilities': video_capabilities,
-          'videos': videos, 'kernel': kernel, 'gui': gui}
+          'videos': videos, 'kernel': kernel, 'gui': gui, 'opencl': opencl}
 
 
 def startup_report(prefix):
@@ -303,7 +268,7 @@ def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
     report = {'schema': 4, 'checks': {}, 'hardware_camera': {'status': 'SKIP', 'reason': 'No hardware access requested'}}
     report['external_tools'] = {name: bool(shutil.which(name)) for name in ['v4l2-ctl', 'udevadm', 'mkvmerge', 'fuser', 'lsusb', 'strace', 'xrandr']}
     report['external_tools']['gnu_time'] = Path('/usr/bin/time').is_file()
-    selected = ['identity', 'packages'] if quick else ['identity', 'packages', 'reporting', 'video_capabilities', 'videos']
+    selected = ['identity', 'packages'] if quick else ['identity', 'packages', 'reporting', 'video_capabilities', 'videos', 'opencl']
     if use_kernel:
         selected.append('kernel')
     startup = importlib.util.module_from_spec(startup_spec := importlib.util.spec_from_file_location('runtime_spyder_startup', BUNDLE / 'science_startup.py'))
@@ -338,6 +303,8 @@ def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
         except subprocess.TimeoutExpired:
             report['checks'][stage] = {'status': 'FAIL', 'reason': 'Probe timed out'}
         print(stage + ': ' + report['checks'][stage]['status'], flush=True)
+        if stage == 'opencl' and report['checks'][stage]['status'] == 'PASS':
+            print('OpenCV OpenCL: ' + json.dumps(report['checks'][stage]['details']), flush=True)
     if gui_auto:
         try:
             value = startup_report(prefix)

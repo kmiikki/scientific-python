@@ -360,17 +360,22 @@ def confirm_total_removal(root, is_default, reader=input, output=print):
 
 
 def total_remove_action(root, home, detected, is_default):
-    plan = m.total_removal_plan(root, home, detected)
+    with m.activity('Checking the selected directory'):
+        plan = m.total_removal_plan(root, home, detected)
     print('Selected Micromamba directory:', root, '', 'This will permanently delete:', '',
           '- All environments in this directory', '- Package caches',
           '- All other files, including user files', '',
           'The selected directory and its entire contents will be deleted.', sep='\n')
     if plan['registry'] and plan['registry']['original'] != plan['registry']['new']:
-        print('Environment registrations for this directory will be removed from: ' + plan['registry']['path'])
+        for path in plan['registry']['paths']:
+            action = 'Remove' if path.is_relative_to(root) else 'Keep'
+            print(f'{action} environment registration: {path}')
     if not confirm_total_removal(root, is_default):
         print('Cancelled. Nothing was removed.')
         return 0
-    print('Removed targets: ' + json.dumps(m.apply_total_removal(root, home, plan, lambda: detect(home))))
+    with m.activity('Rechecking and removing the selected directory'):
+        removed = m.apply_total_removal(root, home, plan, lambda: detect(home))
+    print('Removed targets: ' + json.dumps(removed))
     return 0
 
 
@@ -414,7 +419,7 @@ def check_micromamba(mm, root, config, runner=m.run_process, require_contract=Tr
     if not require_contract: return actual
     if m.version(actual) < m.version('2.3.2'):
         raise m.InstallError('Existing Micromamba must be >=2.3.2 and support the tested CLI contract.')
-    for args, required in [(['install', '--help'], ['--dry-run', '--no-pyc', '--no-allow-uninstall', '--force-reinstall']),
+    for args, required in [(['install', '--help'], ['--dry-run', '--no-pyc', '--no-allow-uninstall', '--force-reinstall', '--no-shortcuts']),
                            (['update', '--help'], ['--no-prune-deps']),
                            (['remove', '--help'], ['--no-prune-deps', '--dry-run'])]:
         probe = runner([mm, *args], env=m.isolated_env(root, mm), timeout=15)
@@ -604,7 +609,7 @@ def current_versions(root, mm):
 
 def preflight(mode, root, mm, config, shortcut, validate=False):
     values = current_versions(root, mm)
-    action = 'Validation only' if validate else ('Update' if (root / 'envs/science').exists() else 'Fresh installation')
+    action = 'Validation' if validate else ('Update' if (root / 'envs/science').exists() else 'Fresh installation')
     print_installer_heading(config['InstallerVersion'])
     print('Ubuntu            : ' + platform.freedesktop_os_release().get('VERSION_ID', 'unknown'))
     print('Architecture      : ' + platform.machine())
@@ -649,11 +654,26 @@ class Tee:
     def isatty(self): return self.terminal.isatty()
 
 
-def diagnostics(root, mm, output, home=None, launcher=None, deep=False):
+def diagnostics(root, mm, output, home=None, launcher=None, deep=False, probe_opencl=False):
     home = Path(home) if home is not None else Path.home()
     report = m.diagnostics(root, output, deep=deep)
     report.update(os=platform.freedesktop_os_release().get('PRETTY_NAME'), architecture=platform.machine(),
-                  micromamba_version=native_version(mm), science_environment=str(root / 'envs/science'))
+                  micromamba_version=native_version(mm))
+    flags = dict.fromkeys(('compiled', 'available', 'enabled'))
+    prefix = root / 'envs/science'
+    if probe_opencl and mm and report['transaction']['environment_state'] in ('ready', 'finalization_pending'):
+        try:
+            result = m.run_process([mm, '--no-rc', 'run', '-r', root, '-p', prefix, prefix / 'bin/python',
+                                    BUNDLE / 'science-runtime-check.py', '--prefix', prefix, '--stage', 'opencl'],
+                                   env=m.isolated_env(root, mm), timeout=30)
+            if not result.returncode:
+                details = json.loads(result.stdout.split('SCIENCE_RESULT=')[-1])['details']
+                flags.update({key: details[key] for key in flags if type(details.get(key)) is bool})
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        print('OpenCV OpenCL: ' + json.dumps(flags))
+    if probe_opencl:
+        report['opencl'] = flags
     desktop = home / '.local/share/applications/scientific-python-spyder.desktop'
     report['gnome_launcher_present'] = desktop.is_file()
     m.write_json(output, report)
@@ -681,12 +701,32 @@ def run_runtime(root, mm, *, validate=False):
     prefix = root / 'envs/science'
     args = [mm, '--no-rc', 'run', '-r', root, '-p', prefix, prefix / 'bin/python',
             BUNDLE / 'science-runtime-check.py', '--prefix', prefix, '--output', output]
-    args.extend(('--kernel', '--gui-auto') if validate else ('--quick',))
+    args.extend(('--kernel',) if validate else ('--quick',))
     result = logged_runner(args, env=m.isolated_env(root, mm), timeout=1800 if validate else 120)
     print(result.stdout, end=''); print(result.stderr, end='', file=sys.stderr)
     report = json.loads(output.read_text())
     if result.returncode or report.get('status') not in ['PASS', 'PENDING']: raise m.InstallError('Runtime tests failed. See runtime report and detailed log.')
     return report
+
+
+def finalize_launchers(root, mm, home, shortcut, launchers):
+    desktop = m.artifacts(root, home=home, mm=mm, desktop_shortcut=shortcut)
+    managed_mm = mm == root / 'bin/micromamba' and (root / '.science-root-owner.json').is_file()
+    m.profile(root, home=home, mm=mm if managed_mm else None)
+    launchers.update(launcher_validation(desktop, home))
+    if any(value == 'FAIL' for value in launchers.values()):
+        raise m.InstallError('Launcher verification failed.')
+    status = 'Not requested'
+    if shortcut:
+        trust = m.desktop_tools.trust(shortcut, m.fingerprint(str(root)), approved=True)
+        launchers['desktop_launcher_trust'] = trust
+        status = trust['status']
+        if status != 'PASS':
+            print(trust.get('reason', '') + '\n' + trust['instruction'])
+    m.write_json(root / '.science-launchers.json', {
+        'paths': [str(desktop), str(home / '.local/bin/science-spyder')] + ([str(shortcut)] if shortcut else []),
+        'desktop_shortcut': status})
+    return status
 
 
 def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, package_status, *, release_version):
@@ -792,6 +832,27 @@ def repair_action(root, mm, home, *, apply=False, reader=input):
         print('Remove the interrupted Science prefix using menu 3 and then choose Install/update to start again.')
         if interactive:
             return remove_action(root, mm, home, reader)
+    elif state == 'finalization_pending':
+        print('Verified packages are present. The launcher and runtime setup is still pending.')
+        if interactive and mm and ask('Finish installer setup? [y/N]: ', 'n', reader).lower() in ('y', 'yes'):
+            with m.locked(root):
+                if m.transaction_state(root)['environment_state'] != 'finalization_pending':
+                    raise m.InstallError('Environment state changed during review. Use menu R again.')
+                m.guard_science(root)
+                if m.using_science(root / 'envs/science'):
+                    m.raise_busy(root / 'envs/science', 'updated')
+                config = m.release()
+                actual = check_micromamba(mm, root, config)
+                m.check_plan({'success': True}, m.records(root / 'envs/science'), config)
+                directory = desktop_directory(home) if desktop_support() != 'Unsupported' else None
+                shortcut = directory / 'scientific-python-spyder.desktop' if directory and ask(
+                    'Create desktop shortcut? [Y/n]: ', 'y', reader).lower() in ('y', 'yes') else None
+                finalize_launchers(root, mm, home, shortcut, {})
+                run_runtime(root, mm)
+                m.mark_complete(root, config, home=home, mm=mm, micromamba_version=actual)
+                print('Installer finalization completed.')
+            return 0
+        return 2
     elif state == 'update_interrupted':
         print('Native package reinstallation can check an interrupted update in place. Keep your environment backup and configuration.')
         if interactive and mm and ask('Review native reinstallation of the configured packages? [y/N]: ', 'n', reader).lower() == 'y':
@@ -864,7 +925,7 @@ def main():
     if sys.argv[1:2] == ['camera']:
         return camera_launcher(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', nargs='?', default='install', choices=['install', 'optional', 'validate', 'diagnostics', 'repair', 'remove-science', 'remove-root', 'remove-settings', 'remove-total', 'info'])
+    parser.add_argument('action', nargs='?', default='install', choices=['install', 'optional', 'validate', 'graphical', 'diagnostics', 'repair', 'remove-science', 'remove-root', 'remove-settings', 'remove-total', 'info'])
     parser.add_argument('--output', type=Path)
     parser.add_argument('--deep', action='store_true', help='Hash installed payload during diagnostics.')
     parser.add_argument('--root', type=Path, help='Select a detected root for diagnostics or recovery.')
@@ -888,14 +949,14 @@ def main():
         print('Bash activation detected: ' + str(detected['bash_activation']))
         print('Bounded inventory: ' + json.dumps({key: detected[key] for key in ('details', 'unverified_executables', 'registered_external', 'external_cache_settings', 'unknown')}))
         return 0
-    if args.action != 'diagnostics': m.platform_guard()
     if args.action in ('install', 'optional') and not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise m.InstallError('Open an interactive terminal to review the package manager plan.')
+    if args.action != 'diagnostics': m.platform_guard()
     step(1, 'PASS')
     if args.action == 'remove-total':
         selection = select_inventory_root(detected, removal=True, total=True)
         return total_remove_action(selection[0], home, detected, selection[2]) if selection[0] else 0
-    if args.action == 'diagnostics' or recovery or args.action.startswith('remove-'):
+    if args.action in ('diagnostics', 'graphical') or recovery or args.action.startswith('remove-'):
         if args.root is not None:
             if str(args.root) not in detected['details'] or args.root.resolve() != args.root:
                 raise m.InstallError('Select a detected canonical Micromamba root.')
@@ -941,8 +1002,22 @@ def main():
             raise m.InstallError(str(exc)) from exc
     if args.action == 'diagnostics':
         output = args.output or Path.cwd() / 'science-diagnostics.json'
-        diagnostics(root, mm, output, home, deep=args.deep)
+        diagnostics(root, mm, output, home, deep=args.deep, probe_opencl=True)
         print('Diagnostic collection: SUCCESS. Runtime findings are reported independently.\nReport: ' + str(output)); return 0
+    if args.action == 'graphical':
+        prefix = root / 'envs/science'
+        if not (mm and prefix.is_dir()):
+            raise m.InstallError('Select an installed Science environment with its verified Micromamba executable.')
+        m.guard_science(root)
+        python = prefix / 'bin/python'
+        if not python.resolve().is_relative_to(prefix) or not python.is_file():
+            raise m.InstallError('The selected Science Python is unavailable.')
+        script = m.science_config.shared(BUNDLE) / 'science_graphical.py'
+        output = root / 'science-graphical-validation.json'
+        m.safety.plain_path(output, missing=True)
+        return subprocess.call([mm, '--no-rc', 'run', '--no-capture-output', '-r', root, '-p', prefix,
+                                python, '-IB', script, '--prefix', prefix, '--output', output],
+                               env=m.isolated_env(root, mm))
     if args.action == 'remove-science':
         return remove_action(root, mm, home)
     if args.action == 'remove-root':
@@ -1008,17 +1083,9 @@ def main():
                 index = read_index(home)
                 if str(root) not in index: m.write_json(index_file(home), index + [str(root)])
                 current_step = 5; step(5, 'RUNNING')
-                desktop = m.artifacts(root, mm=mm, desktop_shortcut=shortcut)
-                managed_mm = mm == root / 'bin/micromamba' and (root / '.science-root-owner.json').is_file()
-                m.profile(root, mm=mm if managed_mm else None)
-                launchers = launcher_validation(desktop, home)
-                if any(v == 'FAIL' for v in launchers.values()): raise m.InstallError('Launcher verification failed.')
+                current_shortcut = finalize_launchers(root, mm, home, shortcut, launchers)
                 if shortcut:
-                    trust = m.desktop_tools.trust(shortcut, m.fingerprint(str(root)), approved=True)
-                    launchers['desktop_launcher_trust'] = trust
-                    shortcut_status = trust['status']
-                    if trust['status'] != 'PASS': print(trust.get('reason', '') + '\n' + trust['instruction'])
-                m.write_json(root / '.science-launchers.json', {'paths': [str(desktop), str(home / '.local/bin/science-spyder')] + ([str(shortcut)] if shortcut else []), 'desktop_shortcut': shortcut_status})
+                    shortcut_status = current_shortcut
                 step(5, 'PASS'); current_step = 6; step(6, 'RUNNING')
                 runtime = run_runtime(root, mm); step(6, runtime.get('status', 'FAIL'))
                 m.mark_complete(root, config, mm=mm, mode=mode, micromamba_version=actual)

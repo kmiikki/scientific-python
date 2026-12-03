@@ -15,6 +15,8 @@ public static class ScienceRootNative {
     }
     [StructLayout(LayoutKind.Sequential)]
     struct Disposition { public byte Delete; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct AttributeTag { public uint Attributes, Tag; }
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
         uint disposition, uint flags, IntPtr template);
@@ -22,6 +24,8 @@ public static class ScienceRootNative {
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfoNative info);
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool SetFileInformationByHandle(SafeFileHandle handle, int cls, ref Disposition info, uint size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int cls, out AttributeTag info, uint size);
     static SafeFileHandle Open(string path, bool remove, bool exclusive) {
         SafeFileHandle h = CreateFileW(@"\\?\" + path, remove ? 0x10080u : 0x80u, exclusive ? 0u : 3u,
             IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
@@ -50,6 +54,49 @@ public static class ScienceRootNative {
                 throw new IOException("Read-only file; attributes will not be changed because the file may have hard links: " + path);
             return Signature(i);
         }
+    }
+
+    // Integration files can live under Cloud Files Known Folders. Removal and
+    // package-root operations continue to use Read(), which rejects all tags.
+    public static bool IsCloudFilesTag(uint tag) {
+        return (tag & 0xFFFF0FFFu) == 0x9000001Au;
+    }
+
+    public static void CheckIntegrationFile(string path) {
+        path = Path.GetFullPath(path);
+        var parents = new Stack<string>();
+        for (var dir = new DirectoryInfo(Path.GetDirectoryName(path)); dir != null; dir = dir.Parent)
+            parents.Push(dir.FullName);
+        var handles = new List<SafeFileHandle>();
+        try {
+            while (parents.Count != 0) {
+                if (!CheckIntegrationEntry(parents.Pop(), true, handles)) return;
+            }
+            CheckIntegrationEntry(path, false, handles);
+        } finally {
+            for (int i = handles.Count - 1; i >= 0; i--) handles[i].Dispose();
+        }
+    }
+
+    static bool CheckIntegrationEntry(string path, bool directory, List<SafeFileHandle> handles) {
+        string nativePath = path.StartsWith(@"\\", StringComparison.Ordinal) ?
+            @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+        // Read attributes only and open the reparse object itself, including an offline placeholder.
+        var handle = CreateFileW(nativePath, 0x80u, 3u, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (handle.IsInvalid) {
+            int code = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            if (code == 2 || code == 3) return false;
+            throw new IOException("Cannot inspect integration path: " + path, new Win32Exception(code));
+        }
+        handles.Add(handle);
+        AttributeTag tag;
+        if (!GetFileInformationByHandleEx(handle, 9, out tag, 8))
+            throw new IOException("Cannot read integration path attributes: " + path, new Win32Exception());
+        if (((tag.Attributes & 0x10) != 0) != directory ||
+            ((tag.Attributes & 0x400) != 0 && !IsCloudFilesTag(tag.Tag)))
+            throw new IOException("Unexpected file type or redirected integration path: " + path);
+        return true;
     }
     public sealed class Anchor : IDisposable {
         readonly List<SafeFileHandle> handles=new List<SafeFileHandle>();

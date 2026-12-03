@@ -361,7 +361,10 @@ class RemovalMenuTests(unittest.TestCase):
                     installer, 'confirm_total_removal', return_value=approve
                 ) as confirm, patch.object(manager, 'apply_total_removal', return_value=[str(directory)]) as apply:
                     self.assertEqual(installer.total_remove_action(directory, self.home, inventory, False), 0)
-                self.assertEqual(output.getvalue().splitlines()[:10], [
+                lines = output.getvalue().splitlines()
+                self.assertIn('Checking the selected directory  RUNNING', lines)
+                preview = lines.index('Selected Micromamba directory:')
+                self.assertEqual(lines[preview:preview + 10], [
                     'Selected Micromamba directory:', str(directory), '',
                     'This will permanently delete:', '',
                     '- All environments in this directory', '- Package caches',

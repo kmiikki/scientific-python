@@ -7,8 +7,8 @@ Scientific Python is a Micromamba frontend. Package management belongs to the pa
 | Component | Responsibility |
 |---|---|
 | Ubuntu Bash menu and host-Python installer | Configuration, layout, bootstrap, selected-prefix safety, CUDA policy, recovery, diagnostics, runtime checks and desktop integration |
-| Windows PowerShell menu and installer | Equivalent installer duties, per-user Home/Safe setup, Windows long paths, Spyder launchers and OpenCL integration |
-| Shared schema and default configuration | Release requests, package and channel validation fixtures, scientific reporting and camera probes |
+| Windows PowerShell menu and installer | Equivalent installer duties, per-user Home/Safe setup, Windows long paths, profile and Spyder launcher integration |
+| Shared schema and default configuration | Release requests, package and channel validation fixtures, graphical validation, scientific reporting and camera probes |
 | Micromamba | Resolve, display and confirm the real package plan, download, cache, check, extract, link and unlink packages |
 | Managed Conda | Same native package responsibilities when missing Micromamba CEP 46 support prevents a compatible CUDA solve |
 | Maintainer tools | Source and distribution checksums, content audit, ZIP creation and independent regression testing |
@@ -25,6 +25,18 @@ The installed Science prefix is separate from the executable directory and the r
 
 Install/update passes the requested specs to the selected package manager and preserves independent user-installed packages. Normal native dependency changes still appear in the plan. Bootstrapping and source integrity checks remain distinct from native per-package integrity verification. The local immutable manifests cover shipped scripts, resources, schema, defaults and bootstrap metadata. They establish byte consistency with a trusted source copy. Active configuration and installation receipts remain editable and outside those manifests.
 
+### Finalization and desktop integration
+
+Windows holds the selected-root update lock while it finalizes package work. The callback reads Windows PowerShell's automatic `$PROFILE.CurrentUserAllHosts`. Solver MatchSpecs are held in `$solverSpecs`. The state records each finalization phase and the basename, line and exception type of a failure. A verified pending setup can run the same finalization callback from **R**. A fully current no-change Update skips finalization. A changed installer revision refreshes installed support.
+
+The Windows .NET Desktop Known Folder supplies the shortcut directory. Windows PowerShell supplies the profile path. These integration paths accept the Windows Cloud Files family of reparse tags after checking ancestors and the leaf without following reparse objects. Symlinks, junctions and unrecognized tags fail the check. The installer publishes a verified shortcut by moving it into a vacant destination. Environment, cache and deletion paths retain the strict no-reparse policy. Extract downloaded Windows bundles to a local folder before running them. [Windows reparse tags](https://learn.microsoft.com/en-us/windows/win32/fileio/reparse-point-tags)
+
+Ubuntu uses the existing GNOME and XDG Desktop integration. It records `packages_ready` before launcher and runtime setup and reports `finalization_pending` until those steps finish. An invalid ownership receipt reports the failing field and blocks ownership-dependent operations. Package-created shortcuts are disabled when linking through Micromamba. The known Spyder package's renamed menu descriptor is verified against the package record for purposes of explaining the upstream unlink warning. [Micromamba 2.10.0 unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp)
+
+### Validation
+
+Quick Check runs after installation. **V — Validation** checks package records, payload and runtime automatically. **G — Graphical validation** uses the selected Science interpreter and synthetic files in separate temporary processes. It records worker execution, automatic checks and user confirmations. Spyder runs with a private profile and browser tests use private browser profiles. OpenCV reports its OpenCL compile support, runtime availability and enable state in Diagnostics and Validation. The normal package activation hooks come from the installed packages. [Test levels and coverage](testing.md#test-levels)
+
 ### CUDA and Conda
 
 The CUDA profile uses the NVIDIA driver, CUDA capability, compute capability of all visible supported GPUs and repository package metadata. It tests Micromamba first. An unmet CEP 46 `__cuda_arch` requirement can select the scoped Conda fallback if the official NVIDIA plugin reports compatible real hardware. A driver or architecture incompatibility remains a solver or policy error. The fallback runs in an installer-owned maintenance directory and operates on the same Science prefix through Conda's native commands.
@@ -33,9 +45,9 @@ A single installer coordinates package operations aimed at a given prefix. Close
 
 ### Recovery and deletion
 
-Install intent and selected-prefix ownership are recorded before the installer starts a fresh native operation. Recovery distinguishes interrupted creation, an existing environment interrupted during Update, unreadable metadata, manual changes in a working prefix, and unknown ownership. A running manager or ambiguous target is a reason to stop destructive actions. A recognized incomplete fresh prefix can be removed with confirmation and recreated. An ambiguous or damaged existing prefix needs inspection, a verified backup and an explicit recovery decision. [Recovery procedures](package-recovery.md)
+Install intent and selected-prefix ownership are recorded before the installer starts a fresh native operation. Recovery distinguishes interrupted creation, an existing environment interrupted during Update, pending installer finalization, unreadable metadata and unknown ownership. A recognized incomplete fresh prefix can be removed with confirmation and recreated. A sealed 0.9.3 fresh transaction and incomplete verification can identify a partially populated directory for an approved move aside. Its contents and historic evidence are retained. The receipt for this legacy case grants no recursive deletion authority. [Recovery procedures](package-recovery.md)
 
-Selected-prefix removal, executable removal and whole-root removal have distinct checks and confirmations. Whole-root removal inventories contents and requires explicit approval for that precise directory. Previous transaction files can remain useful as diagnostic evidence without governing the normal update workflow. [Ubuntu removal](ubuntu-installation.md#configuration-and-maintenance) · [Windows removal](windows-installation.md#configuration-and-maintenance)
+Selected-prefix removal, executable removal and whole-root removal have distinct checks and confirmations. Whole-root removal inventories contents and requires explicit approval for that precise directory. Status updates reuse the existing inventory and deletion loop. The approved plan determines which registry entries to remove. Previous transaction files can remain useful as diagnostic evidence. [Ubuntu removal](ubuntu-installation.md#configuration-and-maintenance) · [Windows removal](windows-installation.md#configuration-and-maintenance)
 
 ## Superseded 0.9.3 design
 

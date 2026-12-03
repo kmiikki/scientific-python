@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Home','Safe')][string]$Mode = 'Home',
+    [ValidateSet('Auto','Home','Safe')][string]$Mode = 'Auto',
     [switch]$Apply
 )
 
@@ -27,25 +27,31 @@ function Get-ScienceLauncherRepairSignature {
     }
 
     $support = Join-Path $Layout.Root 'science-launcher-common.ps1'
-    foreach ($path in @($support, $Paths.Script, $Paths.Command, $Paths.Shortcut)) {
+    foreach ($path in @($support, $Paths.Script, $Paths.Command)) {
         Assert-ScienceTransactionPath $path
         if (Test-Path -LiteralPath $path) { Assert-ScienceRegularPath $path }
     }
+    if (-not $Paths.Shortcut) { throw 'Windows did not report an available user Desktop directory.' }
+    Assert-ScienceUserIntegrationPath $Paths.Shortcut
     if ((Test-Path -LiteralPath $Paths.Shortcut) -and -not (Test-ScientificPythonSpyderShortcut -ShortcutPath $Paths.Shortcut -LauncherScript $Paths.Script)) {
         throw "A different shortcut already exists: $($Paths.Shortcut)"
+    }
+    $shortcutHash = if ([IO.File]::Exists($Paths.Shortcut)) {
+        (Get-FileHash -LiteralPath $Paths.Shortcut -Algorithm SHA256).Hash
     }
     return @($state.science_owner_id, $Layout.Science, $micromambaHash,
         (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash,
         (Get-FileHash -LiteralPath $spyder -Algorithm SHA256).Hash,
-        $support, $Paths.Script, $Paths.Command, $Paths.Shortcut) -join "`n"
+        $support, $Paths.Script, $Paths.Command, $Paths.Shortcut, $shortcutHash) -join "`n"
 }
 
 $policy = Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
-$layout = Get-ScienceLayoutByMode -Mode $Mode
+$layout = if ($Mode -eq 'Auto') { Resolve-ExistingScienceLayout -Mode $Mode -Interactive } else { Get-ScienceLayoutByMode -Mode $Mode }
+if (-not $layout) { throw 'No Science environment was found in the selected layout.' }
 $paths = Get-ScientificPythonSpyderLauncherPaths -Layout $layout
 $signature = Get-ScienceLauncherRepairSignature $layout $paths $policy.MicromambaSha256
 $summary = [ordered]@{
-    mode = $Mode
+    mode = $layout.Mode
     prefix = $layout.Science
     support = Join-Path $layout.Root 'science-launcher-common.ps1'
     script = $paths.Script

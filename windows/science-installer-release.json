@@ -7,7 +7,7 @@
   "Spyder": "6.1.8",
   "OpenCV": "5.1.0",
   "FFmpeg": "9.0.1",
-  "Revision": 2,
+  "Revision": 3,
   "OpenCVMaxExclusive": "6",
   "FFmpegMaxExclusive": "10",
   "InstallerVersion": "0.9.4",

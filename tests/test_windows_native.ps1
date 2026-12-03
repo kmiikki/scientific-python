@@ -6,6 +6,7 @@ $work=Join-Path $TempRoot ('windows-native-'+[Guid]::NewGuid().ToString('N'))
 . (Join-Path $root 'windows/science-integrity.ps1')
 . (Join-Path $root 'windows/science-config.ps1')
 . (Join-Path $root 'windows/science-update.ps1')
+. (Join-Path $root 'windows/science-opencl-migration.ps1')
 
 $realNative=(Get-Command Invoke-ScienceNative).ScriptBlock
 $tokens=$null
@@ -126,11 +127,17 @@ function Set-TestConfiguration($Fixture,[string[]]$Requests) {
         SchemaVersion=1;Channels=$Fixture.Configuration.Channels;ScientificPackages=$Requests
     }
 }
+$expectedProfilePath=[string]$PROFILE.CurrentUserAllHosts
 $finalize={
     param($State)
+    if($env:OS -eq 'Windows_NT'){
+        Check ($expectedProfilePath -and [string]$PROFILE.CurrentUserAllHosts -ceq $expectedProfilePath) 'Native sync shadowed the PowerShell profile in the finalization callback.'
+        $null=Split-Path -Parent ([string]$PROFILE.CurrentUserAllHosts)
+    }
     $fixture.Finalize++
     $State | Add-Member finalization_stage 'complete' -Force
     $State | Add-Member installer_version '0.9.4' -Force
+    $State.PSObject.Properties.Remove('finalization_error')
     Write-ScienceTransactionJson $fixture.Layout.State $State
 }
 try {
@@ -152,6 +159,36 @@ try {
     Check ($fixture.Finalize -eq 1) 'No-op update repeated launcher installation.'
     Check ((Get-ScienceRecords $layout.Science).ContainsKey('manual-user-module')) 'Manually added module disappeared.'
     Write-Host 'PASS no-op update skips finalization and preserves manually added package'
+
+    $fixtureWithoutChanges=New-Fixture
+    $oldFixture=$fixture
+    $fixture=$fixtureWithoutChanges
+    $resumeLayout=$fixture.Layout
+    $failHook={
+        param($PreparedState)
+        $PreparedState | Add-Member finalization_stage 'powershell-hook' -Force
+        Write-ScienceTransactionJson $resumeLayout.State $PreparedState
+        throw 'Fixture finalization failure'
+    }
+    try { Invoke-ScienceEnvironmentSync $resumeLayout $fixture.Configuration.ScientificPackages -AfterSync $failHook }
+    catch { Check ($_.Exception.Message -ceq 'Fixture finalization failure') "Unexpected finalization error: $_" }
+    $saved=Get-SciencePreparedInstallationState $resumeLayout
+    Check ((Get-ScienceRecoveryStatus $resumeLayout $saved) -ceq 'finalization-pending') 'Recovery did not distinguish verified packages from installer setup.'
+    Check ($saved.finalization_error.phase -ceq 'powershell-hook' -and
+        $saved.finalization_error.script -ceq 'test_windows_native.ps1' -and $saved.finalization_error.line -gt 0) 'Missing finalization error location.'
+    $fixture.Apply=$false
+    $fixture.History=$false
+    Check (Invoke-ScienceEnvironmentSync $resumeLayout $fixture.Configuration.ScientificPackages -FinalizeOnly -AfterSync $finalize) 'Finalization-only recovery failed.'
+    Check ($fixture.Calls.Count -eq 1 -and $fixture.Finalize -eq 1) 'Finalization-only recovery called the package manager.'
+    $saved=Get-SciencePreparedInstallationState $resumeLayout
+    $saved.finalization_stage='powershell-hook'
+    Write-ScienceTransactionJson $resumeLayout.State $saved
+    Check (Invoke-ScienceEnvironmentSync $resumeLayout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'Ordinary no-change update could not finalize setup.'
+    Check ($fixture.Finalize -eq 2 -and $fixture.Calls.Count -eq 2) 'The no-change update skipped pending finalization.'
+    Check (-not (Invoke-ScienceEnvironmentSync $resumeLayout $fixture.Configuration.ScientificPackages -AfterSync $finalize)) 'Declined Update reported a completed transaction.'
+    Check ($fixture.Finalize -eq 2) 'Declined Update reran finalization.'
+    $fixture=$oldFixture
+    Write-Host 'PASS pending failure location, explicit recovery without packages and no-change Update finalization'
 
     Set-TestConfiguration $fixture ($fixture.Configuration.ScientificPackages+@('custom-optional-package=1.0'))
     Check (Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'Optional add failed.'
@@ -227,6 +264,41 @@ try {
     catch {Check ($_.Exception.Message -like '*fallback is unavailable*') "Unexpected error: $_"}
     Check (-not [IO.Directory]::Exists($layout.Science)) 'Unavailable fallback reserved a user environment.'
     Write-Host 'PASS unavailable CEP fallback stops before prefix creation'
+
+    $fixture=New-Fixture
+    $layout=$fixture.Layout
+    $loader='khronos-opencl-icd-loader'
+    Set-Records $layout @($loader)
+    $paths=@{
+        activate=Join-Path $layout.Science 'etc/conda/activate.d/khronos-opencl-icd-loader_activate.bat'
+        deactivate=Join-Path $layout.Science 'etc/conda/deactivate.d/khronos-opencl-icd-loader_deactivate.bat'
+        helper=Join-Path $layout.Science 'Library/etc/OpenCL/vendors/opencl-helper.bat'
+    }
+    $policy=@{package=@{name=$loader;version='1.0';build='0'};stock=@{};v11=@{};v12=@{}}
+    foreach ($key in $paths.Keys) {
+        $target=$paths[$key]
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+        [IO.File]::WriteAllText($target, "patch fixture $key")
+        [IO.File]::WriteAllText($target + '.orig', "stock fixture $key")
+        $policy.stock[$key]=Get-ScienceFileSha256 ($target + '.orig')
+        $policy.v12[$key]=Get-ScienceFileSha256 $target
+    }
+    $linked=Join-Path $layout.Pkgs 'linked-hook.bat'
+    [void](New-Item -ItemType HardLink -Path $linked -Target $paths.activate)
+    [IO.File]::WriteAllText($paths.helper + '.orig', 'wrong stock backup')
+    try { Restore-ScienceLegacyOpenCL $layout $policy; throw 'Expected unverified originals to block.' }
+    catch { Check ($_.Exception.Message -like '*matching loader build and verified original*') "Unexpected migration result: $_" }
+    Check ((Get-ScienceFileSha256 $paths.activate) -ceq $policy.v12.activate) 'Refused migration changed the hooks.'
+    [IO.File]::WriteAllText($paths.helper + '.orig', 'stock fixture helper')
+    Restore-ScienceLegacyOpenCL $layout $policy
+    Restore-ScienceLegacyOpenCL $layout $policy
+    foreach ($key in $paths.Keys) {
+        Check ((Get-ScienceFileSha256 $paths[$key]) -ceq $policy.stock[$key] -and
+            -not [IO.File]::Exists($paths[$key] + '.orig')) "OpenCL migration did not restore $key."
+    }
+    Check ((Get-ScienceFileSha256 $linked) -ceq $policy.v12.activate) 'OpenCL migration modified an external hard link.'
+    Check ((Get-ScienceRecords $layout.Science).ContainsKey($loader)) 'OpenCL migration removed a package record.'
+    Write-Host 'PASS OpenCL stock migration validates originals before any write, preserves cache links and is repeatable'
 
     $shell=(Get-Process -Id $PID).Path
     $child=Join-Path $work 'process smoke.ps1'

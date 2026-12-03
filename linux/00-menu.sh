@@ -7,7 +7,7 @@ version="$(/usr/bin/python3 -EsB "$MANAGER" release-version)" || exit 1
 header="Scientific Python $version (Ubuntu LTS)"
 while true; do
     printf '\n%s\n%s\n\n' "$header" "${header//?/=}"
-    printf '1  Install/update Scientific Python\nO  Configure optional packages and install/update\n2  Remove Spyder settings\n3  Remove Science environment\n4  Remove Micromamba installed by Scientific Python\n5  Total Remove – delete selected Micromamba directory and all contents\nI  Info\nD  Diagnostics\nR  Review or recover an interrupted installation\nV  Validation only\nU  USB Camera Test (optional)\nC  Package configuration location\nQ  Quit\n'
+    printf '1  Install/update Scientific Python\nO  Configure optional packages and install/update\n2  Remove Spyder settings\n3  Remove Science environment\n4  Remove Micromamba installed by Scientific Python\n5  Total Remove – delete selected Micromamba directory and all contents\nI  Info\nD  Diagnostics\nR  Review or recover an interrupted installation\nV  Validation (full runtime and payload checks)\nG  Graphical validation\nU  USB Camera Test (optional)\nC  Package configuration location\nQ  Quit\n'
     read -r -p 'Selection: ' choice || exit 0
     case "$choice" in
         1) script=01-install-science.sh ;;
@@ -24,6 +24,7 @@ while true; do
             if (( $? == 1 )); then printf 'USB camera test failed.\n' >&2; fi
             continue ;;
         v|V) /usr/bin/python3 -EsB "$SCRIPT_DIR/science-install.py" validate; continue ;;
+        g|G) /usr/bin/python3 -EsB "$SCRIPT_DIR/science-install.py" graphical; continue ;;
         c|C) /usr/bin/python3 -EsB "$SCRIPT_DIR/science-config-info.py"; continue ;;
         q|Q) exit 0 ;;
         *) printf 'Unknown selection: %s\n' "$choice"; continue ;;

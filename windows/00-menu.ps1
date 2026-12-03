@@ -119,25 +119,20 @@ function Show-Info {
     Write-Host '   filters non-ASCII PATH components only for the Spyder process tree.'
     Write-Host '   The user PATH is never changed by this workaround.'
     Write-Host ''
-    Write-Host '2  Apply/repair OpenCL patch'
-    Write-Host '   Applies the tested OpenCL activation fix used by Spyder/OpenCV.'
-    Write-Host ''
-    Write-Host '3  Show OpenCL patch status'
-    Write-Host '   Shows the active OpenCL files, hashes and backups.'
-    Write-Host ''
-    Write-Host '4  Remove Spyder user settings'
+    Write-Host '2  Remove Spyder user settings'
     Write-Host '   Removes .spyder* user-settings directories only.'
     Write-Host '   It does not remove Spyder or the science environment.'
     Write-Host '   Note: these settings are user-wide and can also affect another'
     Write-Host '   Spyder installation that uses the same Windows account.'
     Write-Host ''
-    Write-Host '5  Remove Science environment'
+    Write-Host '3  Remove Science environment'
     Write-Host '   Removes the complete science environment. This also removes Spyder'
     Write-Host '   and all Python packages installed inside science. Micromamba is kept.'
     Write-Host '   Requires verified installer ownership and separate removal approval.'
     Write-Host ''
-    Write-Host 'M  Remove Micromamba installed by Scientific Python'
-    Write-Host '6  Total Remove – delete selected Micromamba directory and all contents'
+    Write-Host '4  Remove Micromamba installed by Scientific Python'
+    Write-Host '5  Total Remove – delete selected Micromamba directory and all contents'
+    Write-Host 'L  Repair Spyder launchers'
     Write-Host ''
 
     Write-Host 'Supported layout status'
@@ -249,19 +244,19 @@ while ($true) {
     Write-Host '  1  Install/update Scientific Python'
     Write-Host '  O  Configure optional packages and install/update'
     Write-Host ''
-    Write-Host '  2  Apply/repair the OpenCL patch'
-    Write-Host '  3  Show OpenCL patch status'
+    Write-Host '  2  Remove Spyder user settings'
+    Write-Host '  3  Remove Science environment'
+    Write-Host '  4  Remove Micromamba installed by Scientific Python'
+    Write-Host '  5  Total Remove – delete selected Micromamba directory and all contents'
     Write-Host ''
-    Write-Host '  4  Remove Spyder user settings'
-    Write-Host '  5  Remove Science environment'
-    Write-Host '  M  Remove Micromamba installed by Scientific Python'
-    Write-Host '  6  Total Remove – delete selected Micromamba directory and all contents'
-    Write-Host ''
-    Write-Host '  U  USB Camera Test (optional)'
-    Write-Host '  D  Diagnostics (redacted)'
-    Write-Host '  V  Validation (full runtime and payload checks)'
-    Write-Host '  R  Review recovery'
     Write-Host '  I  Info'
+    Write-Host '  D  Diagnostics (redacted)'
+    Write-Host '  R  Review or recover an interrupted installation'
+    Write-Host '  V  Validation (full runtime and payload checks)'
+    Write-Host '  G  Graphical validation'
+    Write-Host '  U  USB Camera Test (optional)'
+    Write-Host '  L  Repair Spyder launchers'
+    Write-Host '  C  Package configuration location'
     Write-Host '  Q  Quit'
     Write-Host ''
 
@@ -354,31 +349,31 @@ while ($true) {
             continue
         }
 
+        '^(?i:g)$' {
+            [void](Invoke-Step '06-diagnostics.ps1' ("-Mode '$Mode' -Graphical") -AllowedExitCode 2)
+            Pause-Menu
+            continue
+        }
+
         '^(?i:r)$' {
             [void](Invoke-Step '11-repair-package-records.ps1' ("-Mode '$Mode' -Apply"))
             Pause-Menu
             continue
         }
 
+        '^(?i:l)$' {
+            [void](Invoke-Step '09-repair-launchers.ps1' ("-Mode '$Mode' -Apply"))
+            Pause-Menu
+            continue
+        }
+
         '^2$' {
-            [void](Invoke-Step 'patch-opencl.ps1' "-Action 'Patch' -Mode 'Auto'")
-            Pause-Menu
-            continue
-        }
-
-        '^3$' {
-            [void](Invoke-Step 'patch-opencl.ps1' "-Action 'Status' -Mode 'Auto'")
-            Pause-Menu
-            continue
-        }
-
-        '^4$' {
             [void](Invoke-Step '03-remove-spyder-settings.ps1')
             Pause-Menu
             continue
         }
 
-        '^5$' {
+        '^3$' {
             try {
                 $target=Select-ScienceRemovalRoot $ScienceRelease.MicromambaSha256 -ScienceOnly
                 if($target){[void](Invoke-Step '04-remove-science.ps1' "-Mode '$($target.Mode)'")}
@@ -387,13 +382,13 @@ while ($true) {
             continue
         }
 
-        '^(?i:m)$' {
+        '^4$' {
             [void](Invoke-Step '10-remove-micromamba-executable.ps1')
             Pause-Menu
             continue
         }
 
-        '^6$' {
+        '^5$' {
             [void](Invoke-Step '05-remove-micromamba.ps1')
             Pause-Menu
             continue
@@ -413,6 +408,12 @@ while ($true) {
 
         '^(?i:i|info)$' {
             Show-Info
+            Pause-Menu
+            continue
+        }
+
+        '^(?i:c)$' {
+            Write-Host (Get-ScienceConfigurationPath)
             Pause-Menu
             continue
         }

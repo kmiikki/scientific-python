@@ -116,7 +116,7 @@ def run(prefix,launcher,home=None,env=None,runner=subprocess.run,attempt_fn=atte
     def save(value):
         plain(output);output.write_text(json.dumps(value,indent=2)+'\n');return value
     if not graphical_session(env):
-        return save({'status':'PENDING','reason':'A real X11/Wayland desktop session is unavailable.','instruction':'Run menu V (Validation only) in your GNOME terminal. The next managed Spyder launch in a graphical session will run this bounded test automatically.','fontconfig_validation':{'status':'PENDING'},'remaining_test_pids':[]})
+        return save({'status':'PENDING','reason':'A real X11/Wayland desktop session is unavailable.','instruction':'Use menu G (Graphical validation) in a desktop terminal. The next managed Spyder launch in a graphical session runs this bounded startup test.','fontconfig_validation':{'status':'PENDING'},'remaining_test_pids':[]})
     directory=root/'.science-startup';plain(directory)
     owner=directory/'owner.json';expected={'managed_by':'scientific-python-ubuntu','root':str(root),'scope':'spyder-startup-tests'}
     if directory.exists():
@@ -152,7 +152,7 @@ def run(prefix,launcher,home=None,env=None,runner=subprocess.run,attempt_fn=atte
             }
         result={key:value for key,value in final.items() if key not in ['stdout','stderr']}
         result.update(initial_attempt=first,fontconfig_validation=repair_result,fontconfig=diagnostic,user_gui_acceptance='PENDING')
-        if result['status']!='PASS':result['instruction']='Read '+str(output)+'. Close only remaining test processes listed there if any, resolve the reported crash/timeout, then run menu V. Cache backups are never deleted automatically.'
+        if result['status']!='PASS':result['instruction']='Read '+str(output)+'. Resolve the reported issue, restart managed Spyder and run menu V. Keep the existing cache backups.'
         return save(result)
 
 

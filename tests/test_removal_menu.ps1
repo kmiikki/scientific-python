@@ -98,18 +98,20 @@ try {
     $menuScript=Write-TestScript 'menu.ps1' $menu.Extent.Text
     $fixture.Case='menu'
     $fixture.Layout=[pscustomobject]@{Mode='Safe'}
-    Set-Replies @('4','5','M','6','Q')
+    $Mode='Auto'
+    Set-Replies @('2','3','4','5','L','G','Q')
     $messages=@(& $menuScript 6>&1 | ForEach-Object {$_.ToString()})
     Check ($LASTEXITCODE -eq 0) 'The main menu did not return normally.'
     $header='Scientific Python 0.9.4 (Windows 11)'
     Check (($messages[0..3] -join '|') -ceq (@($header,('=' * $header.Length),'','Current status') -join '|')) 'Version, separator or blank line in the main menu was incorrect.'
-    foreach($line in '  5  Remove Science environment',
-        '  M  Remove Micromamba installed by Scientific Python',
-        '  6  Total Remove – delete selected Micromamba directory and all contents'){
+    foreach($line in '  3  Remove Science environment',
+        '  4  Remove Micromamba installed by Scientific Python',
+        '  5  Total Remove – delete selected Micromamba directory and all contents',
+        '  L  Repair Spyder launchers','  G  Graphical validation'){
         Check ($messages -ccontains $line) "Missing menu label: $line"
     }
     Check (($fixture.Routes -join '|') -ceq
-        "03-remove-spyder-settings.ps1 |04-remove-science.ps1 -Mode 'Safe'|10-remove-micromamba-executable.ps1 |05-remove-micromamba.ps1 ") 'Removal menu actions did not route correctly.'
+        "03-remove-spyder-settings.ps1 |04-remove-science.ps1 -Mode 'Safe'|10-remove-micromamba-executable.ps1 |05-remove-micromamba.ps1 |09-repair-launchers.ps1 -Mode 'Auto' -Apply|06-diagnostics.ps1 -Mode 'Auto' -Graphical") 'Maintenance menu actions did not route correctly.'
     $passed++;Write-Host 'PASS menu routing and version'
 
     $ScienceRelease.InstallerVersion='10.20.300'

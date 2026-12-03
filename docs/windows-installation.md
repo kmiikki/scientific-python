@@ -23,28 +23,27 @@ Read the native package manager's actual proposed changes before approving. Revi
 
 ## Launch Spyder
 
-Double-click **Scientific Python science - Spyder** on the desktop, or run `science-spyder.cmd` from a new terminal after PATH setup. Start the first IPython console and verify the interpreter is inside the selected Science prefix. Check the activation and OpenCL patch status when testing Spyder or OpenCV. For missing or damaged shortcuts with a working prefix, see [standalone launcher repair](launcher-repair-context.md).
+Double-click **Scientific Python science - Spyder** on the desktop, or run `science-spyder.cmd` from a new terminal after PATH setup. Start the first IPython console and verify the interpreter is inside the selected Science prefix. Windows supplies the desktop location, including OneDrive-managed desktops. Use **L — Repair Spyder launchers** from your original user session if the shortcut is missing. [Launcher repair](launcher-repair-context.md)
 
 ## Configuration and maintenance
 
-- **Package configuration** is displayed in the menu. It usually resides at `%LOCALAPPDATA%\ScientificPython\science-release.json`. [Editing requests and manual package management](configuration.md)
-- **D — Diagnostics (redacted)** inspects the selected setup. Review output before sharing. Run **V — Validation (full runtime and payload checks)** for separate deeper package or runtime testing. [Testing and acceptance](testing.md)
-- **2 — Apply/repair the OpenCL patch** and **3 — Show OpenCL patch status** handle the Spyder/OpenCV activation patch. Check the selected environment and installed build before applying it. If the required OpenCV build is absent or has changed, read the reported status before attempting a repair.
-- **R — Review recovery** reviews the selected installation state after an interruption. Follow the [recovery guide](package-recovery.md).
-- **4 — Remove Spyder user settings** is an operation on the current user's Spyder settings.
+- **C — Package configuration location** displays the active JSON path. It usually resides at `%LOCALAPPDATA%\ScientificPython\science-release.json`. [Editing requests and manual package management](configuration.md)
+- **D — Diagnostics (redacted)** inspects the selected setup and includes OpenCV OpenCL status. Run **V — Validation** for deeper automatic package and runtime tests. Run **G — Graphical validation** to inspect the visible applications and record what you observed. [Testing and acceptance](testing.md)
+- **R — Review or recover an interrupted installation** can finish a verified installation after a hook or launcher failure. It also reviews earlier interrupted package transactions. [Recovery guide](package-recovery.md)
+- **2 — Remove Spyder user settings** handles the current user's Spyder settings.
 - **U — USB Camera Test (optional)** tests DirectShow capture in a selected Science environment. [Camera testing](camera-testing.md)
 
-### 5 — Remove Science environment
+### 3 — Remove Science environment
 
 Close Spyder and other Science processes, and deactivate Science in other terminals. Verify the displayed `envs\science` path and confirm removal of that prefix and its managed shortcuts. The installer can remove an incomplete prefix with sufficient ownership evidence. The operation preserves other environments, Micromamba, its cache and the active per-user configuration.
 
-### M — Remove Micromamba installed by Scientific Python
+### 4 — Remove Micromamba installed by Scientific Python
 
 Verify the displayed executable and root. Executable removal requires recorded installer ownership and protection against shared use. Choose Science-only removal when your other environments need Micromamba.
 
-### 6 — Total Remove
+### 5 — Total Remove
 
-Read the full inventory and check the exact selected NTFS directory. The operation covers all environments, cache archives and any user files inside that directory. The separately located Home executable is outside that target. For a non-default directory, type the displayed path exactly, then answer both explicit confirmations. Active use, unsafe directory links, conflicting ownership or unresolved access rights can block removal.
+Read the full inventory and check the exact selected NTFS directory and its registration list. The operation covers all environments, cache archives and any user files inside that directory. The separately located Home executable is outside that target. For a non-default directory, type the displayed path exactly, then answer both explicit confirmations. The installer shows status while checking and deleting entries. Active use, unsafe directory links, conflicting ownership or unresolved access rights can block removal.
 
 ## Windows acceptance
 

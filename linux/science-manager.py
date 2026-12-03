@@ -128,6 +128,20 @@ def records(prefix):
     return result
 
 
+def disabled_spyder_menu(prefix, spyder):
+    name = 'Menu/spyder-menu.json'
+    if os.path.lexists(prefix / name):
+        return False
+    paths = spyder.get('paths_data')
+    if not isinstance(paths, dict) or not isinstance(paths.get('paths'), list):
+        return False
+    try:
+        entry = next(item for item in paths['paths'] if isinstance(item, dict) and item.get('_path') == name)
+        return record_check.inspect_entry(prefix, entry, {}, False, 'spyder-base') is None
+    except (OSError, ValueError, KeyError, StopIteration):
+        return False
+
+
 def history_specs(prefix):
     history = Path(prefix) / 'conda-meta' / 'history'
     if not history.is_file():
@@ -460,6 +474,16 @@ def write_migration_receipt(root, home, mm, approved_evidence):
             os.link(Path(temp.name).name, '.science-env-owner.json', src_dir_fd=anchor, dst_dir_fd=anchor, follow_symlinks=False)
 
 
+class OwnershipReceiptError(InstallError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def receipt_executable(path):
+    return isinstance(path, str) and Path(path).is_absolute() and '..' not in Path(path).parts
+
+
 def owned_science(root):
     root = Path(root)
     prefix = root / 'envs/science'
@@ -475,8 +499,10 @@ def owned_science(root):
         raise InstallError('Environment ownership receipt has a different root, prefix or scope.')
     phase = receipt.get('phase')
     executable = receipt.get('micromamba_exe')
-    if phase not in ('download', 'transaction', 'installed', 'migration', 'creating', 'updating') or not isinstance(executable, str) or not Path(executable).is_absolute():
-        raise InstallError('Environment ownership receipt has an invalid phase or executable path.')
+    if phase not in ('download', 'transaction', 'installed', 'migration', 'creating', 'updating'):
+        raise OwnershipReceiptError('invalid_phase', 'Environment ownership receipt has an invalid phase.')
+    if not receipt_executable(executable):
+        raise OwnershipReceiptError('invalid_executable', 'Environment ownership receipt has an invalid executable path.')
     if not prefix.exists():
         return phase != 'migration'  # Migration never authorizes a different/absent prefix.
     info = prefix.stat()
@@ -744,8 +770,11 @@ def transaction_state(root):
         if not owned_science(root):
             return {'environment_state': 'unmanaged', 'repair_required': True}
         receipt = ownership_json(root / '.science-env-owner.json')
-    except (OSError, ValueError, InstallError):
-        return {'environment_state': 'unmanaged', 'repair_required': True}
+        safety.plain_path(root / '.scientific-python-installer-state', missing=True)
+        installer_state = read_state(root)
+    except (OSError, ValueError, InstallError) as error:
+        return {'environment_state': 'unmanaged', 'repair_required': True,
+                'ownership_issue': getattr(error, 'code', 'unverified_receipt')}
     phase = receipt['phase']
     if phase in ('download', 'creating'):
         state = 'create_interrupted'
@@ -758,6 +787,8 @@ def transaction_state(root):
             state = 'invalid_package_database'
         elif phase in ('transaction', 'updating'):
             state = 'update_interrupted'
+        elif installer_state.get('status') == 'packages_ready':
+            state = 'finalization_pending'
         else:
             state = 'ready'
             if not receipt.get('native_schema') and (root / '.science-attempt.json').is_file():
@@ -823,7 +854,7 @@ def native_command(mm, root, prefix, operation, channels, freeze=False, repair=F
     command = [mm, operation, '--no-rc', '-r', root, '-p', prefix]
     if operation == 'remove':
         return [*command, '--no-prune-deps']
-    command += ['--override-channels', '--strict-channel-priority', '--no-pyc', '--no-allow-uninstall']
+    command += ['--override-channels', '--strict-channel-priority', '--no-pyc', '--no-allow-uninstall', '--no-shortcuts']
     if operation == 'update':
         command.append('--no-prune-deps')
     if freeze:
@@ -846,6 +877,8 @@ def native_run(command, env, lock_fd):
 def claim_prefix(root, prefix, mm, fresh):
     receipt_path = root / '.science-env-owner.json'
     marker = prefix / '.science-owner.json'
+    if not receipt_executable(str(mm)):
+        raise InstallError('Select an absolute Micromamba executable path before changing package state.')
     receipt = {'managed_by': safety.PRODUCT, 'scope': 'science-environment', 'root': str(root),
                'prefix': str(prefix), 'micromamba_exe': str(mm), 'native_schema': 1}
     if fresh:
@@ -932,7 +965,7 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
         if using_science(prefix):
             raise_busy(prefix, 'updated')
         state = transaction_state(root)['environment_state']
-        if state not in ('absent', 'ready') and not (repair and state == 'update_interrupted'):
+        if state not in ('absent', 'ready', 'finalization_pending') and not (repair and state == 'update_interrupted'):
             raise InstallError('Science state is ' + state + '. Use menu R for recovery options.')
         fresh = state == 'absent'
         before = {} if fresh else records(prefix)
@@ -980,6 +1013,9 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
         mm_command = [*command, *requested]
         if fallback is not None:
             mm_command = fallback.command(prefix, config['Channels'], requested, freeze=freeze, repair=repair)
+        if fallback is None and disabled_spyder_menu(prefix, before.get('spyder-base', {})):
+            print('The Spyder package disabled its Menu descriptor. Micromamba may report a shortcut unlink warning.'
+                  ' The Scientific Python desktop launchers are managed separately.', flush=True)
         print('Review the package manager plan and approve changes at its prompt.', flush=True)
         start = time.monotonic()
         code = execute(mm_command, env, _HELD_LOCKS[lock_key(root)])
@@ -1334,6 +1370,8 @@ def diagnostics(root, output, deep=False):
 
 def mark_complete(root, config, home=None, mm=None, mode=None, micromamba_version=None):
     root = guard_root(root, home, existing=True)
+    if not owned_science(root):
+        raise InstallError('Environment ownership could not be verified during finalization.')
     installed = records(root / 'envs/science')
     content = (MARKER + '\ninstaller_version=' + config['InstallerVersion'] +
                '\nmicromamba_version=' + (micromamba_version or read_state(root).get('micromamba_version', 'unknown')) + '\npython_spec=' + config['Python'] +
@@ -1419,8 +1457,7 @@ REMOVAL_HEARTBEAT_SECONDS = 5
 
 
 @contextlib.contextmanager
-def removal_stage(number):
-    label = '[{}/{}] {}'.format(number, len(REMOVAL_STAGES), REMOVAL_STAGES[number - 1])
+def activity(label):
     start = time.monotonic()
     stopped = threading.Event()
 
@@ -1444,6 +1481,10 @@ def removal_stage(number):
         stopped.set()
         thread.join()
         print('{}  {} ({:.0f} s elapsed)'.format(label, outcome['status'], time.monotonic() - start), flush=True)
+
+
+def removal_stage(number):
+    return activity('[{}/{}] {}'.format(number, len(REMOVAL_STAGES), REMOVAL_STAGES[number - 1]))
 
 
 def remove_science(root, home=None, runner=run_process, busy=using_science, mm=None):

@@ -34,7 +34,7 @@ Launch **Scientific Python - Spyder** from the application menu or run `science-
 ## Configuration and maintenance
 
 - **C — Package configuration location** prints the active JSON path. It usually resides at `~/.config/scientific-python/science-release.json`. [Editing requests and manual package management](configuration.md)
-- **I — Info** shows the detected setup. **D — Diagnostics** reports installation state and the selected prefix. **V — Validation only** runs separate runtime and integrity checks. [Testing and acceptance](testing.md)
+- **I — Info** shows the detected setup. **D — Diagnostics** reports the installation state and OpenCV OpenCL support. **V — Validation** runs automatic runtime and payload checks. Use **G — Graphical validation** from an interactive desktop terminal to open the visible tests and confirm observed results. [Testing and acceptance](testing.md)
 - Use **R — Review or recover an interrupted installation** or **Diagnostics** first after an interruption. Preserve old logs and backups while deciding how to proceed. [Recovery](package-recovery.md)
 - **U — USB Camera Test (optional)** uses V4L2. Cameras are optional for installation. [Camera selection and preview](camera-testing.md)
 - **2 — Remove Spyder settings** handles the user's Spyder settings separately.
@@ -49,7 +49,7 @@ This action applies to a verified installer-owned executable in a supported layo
 
 ### 5 — Total Remove
 
-Read the entire inventory and verify the exact selected root. The operation includes every environment, cache and file inside that directory, including files you created there. A non-default root requires you to enter its exact path. Proceed only if you intend to delete that directory and answer both explicit confirmations. Mounts, external links, active use, shared resources or uncertain ownership can block removal.
+Read the entire inventory and verify the exact selected root and its registration list. The operation includes every environment, cache and file inside that directory, including files you created there. A non-default root requires you to enter its exact path. Proceed only if you intend to delete that directory and answer both explicit confirmations. The terminal prints elapsed time while work continues. Mounts, external links, active use, shared resources or uncertain ownership can block removal.
 
 ## Ubuntu acceptance
 

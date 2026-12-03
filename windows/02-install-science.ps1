@@ -6,7 +6,8 @@ param(
     [switch]$SkipReleaseDefaultOffer,
     [switch]$PyTorchSelectionReviewed,
     [switch]$Repair,
-    [switch]$RemovePyTorch
+    [switch]$RemovePyTorch,
+    [switch]$FinalizeOnly
 )
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
 Assert-ScienceBundle $PSScriptRoot
@@ -36,6 +37,7 @@ if (-not (Test-Path -LiteralPath $common -PathType Leaf)) {
 . $common
 . (Join-Path $PSScriptRoot 'science-launcher-common.ps1')
 . (Join-Path $PSScriptRoot 'science-update.ps1')
+. (Join-Path $PSScriptRoot 'science-opencl-migration.ps1')
 
 function Stop-Install {
     param([string]$Message)
@@ -90,9 +92,10 @@ function Add-UserPathEntry {
 }
 
 function Install-PowerShellHook {
-    param($Layout)
+    param([string]$ProfilePath = [string]$PROFILE.CurrentUserAllHosts)
 
-    $profilePath = [string]$PROFILE.CurrentUserAllHosts
+    if (-not $ProfilePath) { throw 'Windows PowerShell did not report CurrentUserAllHosts.' }
+    Assert-ScienceUserIntegrationPath $profilePath
     $profileDir = Split-Path -Parent $profilePath
 
     if (-not (Test-Path -LiteralPath $profileDir -PathType Container)) {
@@ -102,17 +105,15 @@ function Install-PowerShellHook {
     $startMarker = '# >>> scientific-python micromamba initialize >>>'
     $endMarker = '# <<< scientific-python micromamba initialize <<<'
 
-    $existing = ''
-    if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
-        $existing = [System.IO.File]::ReadAllText($profilePath)
-    }
+    $profileExisted = [IO.File]::Exists($profilePath)
+    $original = if ($profileExisted) { [IO.File]::ReadAllText($profilePath) } else { '' }
 
     # Do not remove or rewrite a pre-existing standard "#region mamba
     # initialize" block. The setup's own block is appended at the end and
     # therefore takes precedence while this setup is installed. Removing this
     # setup later removes only its own marked block.
     $existing = [regex]::Replace(
-        $existing,
+        $original,
         '(?ms)^[ \t]*# >>> scientific-python micromamba initialize >>>.*?^[ \t]*# <<< scientific-python micromamba initialize <<<[ \t]*(?:\r?\n)?',
         ''
     )
@@ -144,15 +145,19 @@ if (
             [Environment]::NewLine
     }
 
-    [System.IO.File]::WriteAllText(
-        $profilePath,
-        $newContent,
-        (New-Object System.Text.UTF8Encoding($true))
-    )
+    $encoding = New-Object System.Text.UTF8Encoding($true)
+    Assert-ScienceUserIntegrationPath $profilePath
+    if ($profileExisted -ne [IO.File]::Exists($profilePath) -or
+        ($profileExisted -and $original -cne [IO.File]::ReadAllText($profilePath))) {
+        throw 'PowerShell profile changed during setup. Retry finalization.'
+    }
+    if ($newContent -cne $original) {
+        Set-ScienceAtomicBytes $profilePath ($encoding.GetPreamble() + $encoding.GetBytes($newContent))
+    }
 
     $verify = [System.IO.File]::ReadAllText($profilePath)
     if (-not $verify.Contains($startMarker) -or -not $verify.Contains($endMarker)) {
-        Stop-Install "Could not verify the PowerShell hook in $profilePath"
+        throw "Could not verify the PowerShell hook in $profilePath"
     }
 
     Write-Host "PowerShell hook installed: $profilePath"
@@ -166,27 +171,35 @@ function Install-SpyderLauncher {
         [string]$SourceDirectory = $PSScriptRoot
     )
 
-    Copy-Item -LiteralPath (Join-Path $SourceDirectory 'science-launcher-common.ps1') -Destination $Layout.Root -Force
     $template = Join-Path $SourceDirectory 'spyder-launcher.ps1'
     if (-not (Test-Path -LiteralPath $template -PathType Leaf)) {
-        Stop-Install "Spyder launcher template is missing: $template"
+        throw "Spyder launcher template is missing: $template"
     }
 
     $paths = Get-ScientificPythonSpyderLauncherPaths -Layout $Layout
+    if (-not $paths.Shortcut -or -not [IO.Directory]::Exists((Split-Path -Parent $paths.Shortcut))) {
+        throw 'Windows did not report an available user Desktop directory. Use Repair Spyder launchers in the original user session.'
+    }
+    Assert-ScienceUserIntegrationPath $paths.Shortcut
+    $alreadyInstalled = Test-ScientificPythonSpyderShortcut -ShortcutPath $paths.Shortcut -LauncherScript $paths.Script
+    if ([IO.File]::Exists($paths.Shortcut) -and -not $alreadyInstalled) {
+        throw "A different shortcut already exists: $($paths.Shortcut)"
+    }
 
-    try {
-        Copy-Item -LiteralPath $template -Destination $paths.Script -Force -ErrorAction Stop
+    $support = Join-Path $Layout.Root 'science-launcher-common.ps1'
+    foreach ($path in @($support, $paths.Script, $paths.Command)) {
+        Assert-ScienceTransactionPath $path
+        if (Test-Path -LiteralPath $path) { Assert-ScienceRegularPath $path }
     }
-    catch {
-        Stop-Install "Could not install the Spyder launcher script: $($_.Exception.Message)"
-    }
+    Set-ScienceAtomicBytes $support ([IO.File]::ReadAllBytes((Join-Path $SourceDirectory 'science-launcher-common.ps1')))
+    Set-ScienceAtomicBytes $paths.Script ([IO.File]::ReadAllBytes($template))
 
     $scriptText = [System.IO.File]::ReadAllText($paths.Script)
     if (
         $scriptText -notmatch 'micromamba-run kernel launch' -or
         -not $scriptText.Contains('Get-ScienceSpyderPath')
     ) {
-        Stop-Install "Could not verify the Spyder launcher script: $($paths.Script)"
+        throw "Could not verify the Spyder launcher script: $($paths.Script)"
     }
 
     $escapedLauncher = $paths.Script.Replace('%', '%%').Replace('"', '""')
@@ -196,52 +209,34 @@ chcp 65001 >nul
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$escapedLauncher" %*
 "@
 
-    [System.IO.File]::WriteAllText(
-        $paths.Command,
-        $cmdText,
-        (New-Object System.Text.UTF8Encoding($false))
-    )
+    Set-ScienceAtomicBytes $paths.Command ([Text.Encoding]::UTF8.GetBytes($cmdText))
 
     if (-not (Test-Path -LiteralPath $paths.Command -PathType Leaf)) {
-        Stop-Install "Could not verify the Spyder command launcher: $($paths.Command)"
+        throw "Could not verify the Spyder command launcher: $($paths.Command)"
     }
 
-    $powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $powershellExe -PathType Leaf)) {
-        $powershellExe = 'powershell.exe'
-    }
-
-    if (Test-Path -LiteralPath $paths.Shortcut -PathType Leaf) {
-        if (
-            -not (Test-ScientificPythonSpyderShortcut `
-                -ShortcutPath $paths.Shortcut `
-                -LauncherScript $paths.Script)
-        ) {
-            Stop-Install "A different shortcut already exists and was not overwritten: $($paths.Shortcut)"
+    if (-not $alreadyInstalled) {
+        $shortcutStage = Join-Path (Split-Path -Parent $paths.Shortcut) ('.science-' + [Guid]::NewGuid().ToString('N') + '.lnk')
+        try {
+            Assert-ScienceUserIntegrationPath $shortcutStage
+            $shell = New-Object -ComObject WScript.Shell
+            $shortcut = $shell.CreateShortcut($shortcutStage)
+            $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $shortcut.Arguments = Get-ScientificPythonSpyderShortcutArguments $paths.Script
+            $shortcut.WorkingDirectory = $HOME
+            $spyderExe = Join-Path $Layout.Science 'Scripts\spyder.exe'
+            if ([IO.File]::Exists($spyderExe)) { $shortcut.IconLocation = "$spyderExe,0" }
+            $shortcut.Description = 'Scientific Python science environment - Spyder'
+            $shortcut.Save()
+            if (-not (Test-ScientificPythonSpyderShortcut -ShortcutPath $shortcutStage -LauncherScript $paths.Script)) {
+                throw 'Could not verify the staged Spyder Desktop shortcut.'
+            }
+            Assert-ScienceUserIntegrationPath $paths.Shortcut
+            # Move fails if another application created the destination after the review.
+            [IO.File]::Move($shortcutStage, $paths.Shortcut)
+        } finally {
+            if ([IO.File]::Exists($shortcutStage)) { [IO.File]::Delete($shortcutStage) }
         }
-    }
-
-    try {
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($paths.Shortcut)
-        $shortcut.TargetPath = $powershellExe
-        $shortcut.Arguments = (
-            '-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
-            $paths.Script +
-            '"'
-        )
-        $shortcut.WorkingDirectory = $HOME
-
-        $spyderExe = Join-Path (Join-Path $Layout.Science 'Scripts') 'spyder.exe'
-        if (Test-Path -LiteralPath $spyderExe -PathType Leaf) {
-            $shortcut.IconLocation = "$spyderExe,0"
-        }
-
-        $shortcut.Description = 'Scientific Python science environment - Spyder'
-        $shortcut.Save()
-    }
-    catch {
-        Stop-Install "Could not create the Spyder Desktop shortcut: $($_.Exception.Message)"
     }
 
     if (
@@ -249,7 +244,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$escapedLaunche
             -ShortcutPath $paths.Shortcut `
             -LauncherScript $paths.Script)
     ) {
-        Stop-Install "Could not verify the Spyder Desktop shortcut: $($paths.Shortcut)"
+        throw "Could not verify the Spyder Desktop shortcut: $($paths.Shortcut)"
     }
 
     Write-Host ''
@@ -274,36 +269,23 @@ function Complete-ScienceInstallation {
 
     $pythonExe = Join-Path $layout.Science 'python.exe'
     if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
-        Stop-Install "Python was not found in $($layout.Science)."
+        throw "Python was not found in $($layout.Science)."
     }
 
     Write-Host ''
     Write-Host 'Scientific imports are validated by science-runtime-check.py using the active configuration.'
 
     Set-ScienceFinalizationStage $layout $state 'powershell-hook'
-    Install-PowerShellHook -Layout $layout
+    Install-PowerShellHook
 
-    $patchScript = Join-Path $PSScriptRoot 'patch-opencl.ps1'
-    if (-not (Test-Path -LiteralPath $patchScript -PathType Leaf)) {
-        Stop-Install "OpenCL patch script is missing: $patchScript"
-    }
-
-    Write-Host ''
     Set-ScienceFinalizationStage $layout $state 'opencl'
-    Write-Host 'Applying the OpenCL activation patch...'
-    Write-Host ''
-
-    try {
-        & $patchScript -Action Patch -EnvPath $layout.Science -Mode $layout.Mode
-    }
-    catch {
-        Write-Warning "OpenCL patch needs review: $($_.Exception.Message). Use menu 3 for status."
-    }
+    Restore-ScienceLegacyOpenCL $layout
 
     Set-ScienceFinalizationStage $layout $state 'launchers'
     Install-SpyderLauncher -Layout $layout -SourceDirectory $PSScriptRoot
 
     # Keep verified support available independently of the extracted installer.
+    Set-ScienceFinalizationStage $layout $state 'installer-support'
     $manifestPath=Join-Path $PSScriptRoot 'SHA256SUMS.txt'
     foreach ($line in [IO.File]::ReadAllLines($manifestPath)) {
         $name=($line -split '  ',2)[1]
@@ -325,6 +307,11 @@ function Complete-ScienceInstallation {
         'science-transaction.ps1'='7bac48c8cad0792b90ea7405e36d204dd76ff856cdf37a3215cf115bb1de2b74'
         'science-package-recovery.ps1'='95be57d05a8caf2f191ab002af8033bd983ee1f56a7b1098c1e0c39d6ed098f4'
         'science-package-progress.cs'='311edb1060337ade78efe5b13487999ecc367d35e454308151ce0aa4478bcdbb'
+        'patch-opencl.ps1'='4caaf0ba47ad0d447e440a41a03f1cbfbf8e8b09ad8376d813e6e8d673b0b2df'
+        'opencl/activate.bat'='bebe6277956b904f49300248939a835b1a16c1b808a19e7b452838bfa8071100'
+        'opencl/deactivate.bat'='6ef06724ea8deca031f7fc353f08200c28fc733f3cd2fa9835e625d4c72c5fc0'
+        'opencl/helper.bat'='4f2e94e62afa9d2208d2b62f6c51814579e6efeecea5bb720051fdc9f6df0829'
+        'opencl/science-opencl-worker.ps1'='cc7c2bea3ef2ca64e3a2d582c4b33062667b28477da883dca7ed3c3e9950a542'
     }
     foreach($name in $obsoleteSupport.Keys){
         $obsolete=Join-Path $Layout.Root $name
@@ -333,13 +320,20 @@ function Complete-ScienceInstallation {
             if((Get-ScienceFileSha256 $obsolete) -ceq $obsoleteSupport[$name]){[IO.File]::Delete($obsolete)}
         }
     }
+    $obsoleteOpenCL=Join-Path $Layout.Root 'opencl'
+    if ([IO.Directory]::Exists($obsoleteOpenCL)) {
+        Assert-ScienceTransactionPath $obsoleteOpenCL
+        if (-not @([IO.Directory]::EnumerateFileSystemEntries($obsoleteOpenCL)).Count) {
+            [IO.Directory]::Delete($obsoleteOpenCL, $false)
+        }
+    }
     Set-ScienceFinalizationStage $layout $state 'runtime'
     $pathBeforeRuntime = $env:Path
     try {
         . (Join-Path $PSScriptRoot 'science-launcher-common.ps1')
         $env:Path = Get-ScienceSpyderPath -OriginalPath $env:Path -Science $layout.Science
         & $pythonExe -B (Join-Path $PSScriptRoot 'science-runtime-check.py') --quick --prefix $layout.Science --output (Join-Path $layout.Root 'science-runtime.json')
-        if ($LASTEXITCODE -ne 0) { Stop-Install 'Runtime/media checks failed. Run menu D for a redacted report.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Runtime Quick Check failed. Run menu D for a redacted report.' }
         $runtimeResult=Read-ScienceJson (Join-Path $layout.Root 'science-runtime.json')
         Write-Host ('Requested packages/imports: '+$runtimeResult.package_selection.status)
         Write-Host ('Release defaults not requested: '+($runtimeResult.package_selection.release_not_requested -join ', '))
@@ -369,6 +363,7 @@ function Complete-ScienceInstallation {
         $state | Add-Member -NotePropertyName spyder_launcher_script -NotePropertyValue $launcherPaths.Script -Force
         $state | Add-Member -NotePropertyName spyder_launcher_command -NotePropertyValue $launcherPaths.Command -Force
         $state | Add-Member -NotePropertyName spyder_launcher_shortcut -NotePropertyValue $launcherPaths.Shortcut -Force
+        $state.PSObject.Properties.Remove('finalization_error')
         Set-ScienceFinalizationStage $layout $state 'complete'
     }
 }
@@ -383,6 +378,19 @@ try {
 }
 catch {
     Stop-Install $_.Exception.Message
+}
+
+$finalize = {
+    param($PreparedState)
+    Complete-ScienceInstallation -Layout $layout -State $PreparedState
+}
+if ($FinalizeOnly) {
+    try {
+        $packages = @(Get-SciencePackageSpecs)
+        $null = Invoke-ScienceEnvironmentSync -Layout $layout -Packages $packages -FinalizeOnly -AfterSync $finalize
+        Write-Host 'Scientific Python installation finalization completed.'
+        exit 0
+    } catch { Stop-Install $_.Exception.Message }
 }
 
 try {
@@ -535,10 +543,7 @@ if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $MicromambaVersion) {
 Add-UserPathEntry -Entry $layout.Bin
 
 try {
-    $completed=Invoke-ScienceEnvironmentSync -Layout $layout -Packages $packages -Repair:$Repair -RemovePyTorch:$RemovePyTorch -AfterSync {
-        param($PreparedState)
-        Complete-ScienceInstallation -Layout $layout -State $PreparedState
-    }
+    $completed=Invoke-ScienceEnvironmentSync -Layout $layout -Packages $packages -Repair:$Repair -RemovePyTorch:$RemovePyTorch -AfterSync $finalize
     if(-not $completed){exit 20}
 } catch {Stop-Install $_.Exception.Message}
 

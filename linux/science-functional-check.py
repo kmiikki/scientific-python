@@ -55,36 +55,12 @@ def torch_check(device):
     return {'version': str(torch.__version__), 'device': str(result.device), 'checked_values': 8}
 
 
-def qtagg():
-    from PyQt5.QtCore import QT_VERSION_STR
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
-    figure = Figure()
-    canvas = FigureCanvasQTAgg(figure)
-    figure.subplots().plot([0, 1, 2], [4, 1, 3])
-    canvas.show()
-    canvas.draw()
-    app.processEvents()
-    require(canvas.isVisible() and not canvas.grab().isNull(), 'QtAgg canvas not rendered')
-    canvas.close()
-    return {'qt': QT_VERSION_STR, 'platform': app.platformName(), 'rendered': True}
-
-
-def highgui():
-    import cv2
-    import numpy as np
-    image = np.arange(64*64, dtype=np.uint8).reshape(64, 64)
-    cv2.namedWindow('Science synthetic grayscale', cv2.WINDOW_NORMAL)
-    try:
-        cv2.imshow('Science synthetic grayscale', image)
-        cv2.waitKey(100)
-        require(cv2.getWindowProperty('Science synthetic grayscale', cv2.WND_PROP_VISIBLE) > 0, 'Window not visible')
-        require('QT' in cv2.currentUIFramework(), 'Unexpected HighGUI backend')
-    finally:
-        cv2.destroyAllWindows()
-    return {'version': cv2.__version__, 'backend': cv2.currentUIFramework(), 'shown': True}
+def graphical_probe(case):
+    shared = HERE / 'shared' if (HERE / 'shared').is_dir() else HERE.parent / 'shared'
+    spec = importlib.util.spec_from_file_location('science_graphical', shared / 'science_graphical.py')
+    graphical = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(graphical)
+    return getattr(graphical, case)()
 
 
 def plotly():
@@ -123,10 +99,8 @@ def worker(case, prefix):
         return torch_check(case)
     if case == 'nvcc':
         return runtime().package_report_tools().cuda_compiler_probe(prefix)
-    if case == 'qtagg':
-        return qtagg()
-    if case == 'highgui':
-        return highgui()
+    if case in ('qtagg', 'highgui'):
+        return graphical_probe(case)
     return plotly()
 
 

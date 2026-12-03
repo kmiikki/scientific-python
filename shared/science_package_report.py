@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 RELEASE_IMPORTS={'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly',
                  'hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost',
@@ -172,3 +173,82 @@ def pytorch_probe(requested, backend=None):
                       compute_capability=list(torch.cuda.get_device_capability(gpu.device)),
                       cuda_matrix_multiplication=True, cpu_gpu_transfers=True, cuda_synchronized=True)
     return report
+def opencv_opencl(cv2, prefix, build_info=None):
+    """Keep the build flag separate from the current driver's availability and enable state."""
+    info = cv2.getBuildInformation() if build_info is None else build_info
+    flags = re.search(r'^\s*OpenCL:\s*(YES|NO)\b', info, re.MULTILINE)
+    compiled = flags.group(1) == 'YES' if flags else None
+    if compiled is None:
+        include = Path(prefix) / ('Library/include' if os.name == 'nt' else 'include')
+        for relative in ('opencv4/opencv2/cvconfig.h', 'opencv2/cvconfig.h'):
+            try:
+                header = (include / relative).read_text(encoding='ascii', errors='replace')
+            except OSError:
+                continue
+            flags = re.search(r'^\s*(?:/\*\s*)?#(define|undef)\s+HAVE_OPENCL\b', header, re.MULTILINE)
+            if flags:
+                compiled = flags.group(1) == 'define'
+                break
+    return {'compiled': compiled, 'available': bool(cv2.ocl.haveOpenCL()), 'enabled': bool(cv2.ocl.useOpenCL())}
+
+
+def spyder_kernel_probe(prefix, graphical_source=None):
+    from jupyter_client import KernelManager
+
+    windows = os.name == 'nt'
+    python = prefix / ('python.exe' if windows else 'bin/python')
+    tools = prefix / ('Library/bin' if windows else 'bin')
+    suffix = '.exe' if windows else ''
+    code = (
+        'import sys, os, shutil, pathlib, numpy, cv2\n'
+        'p = pathlib.Path(sys.prefix).resolve()\n'
+        f'assert p == pathlib.Path({str(prefix)!r}).resolve()\n'
+        "assert pathlib.Path(os.environ['CONDA_PREFIX']).resolve() == p\n"
+        f"assert pathlib.Path(shutil.which('ffmpeg')).resolve() == pathlib.Path({str(tools / ('ffmpeg' + suffix))!r}).resolve()\n"
+        f"assert pathlib.Path(shutil.which('ffprobe')).resolve() == pathlib.Path({str(tools / ('ffprobe' + suffix))!r}).resolve()\n"
+        "assert cv2.__version__.startswith('5.')\n"
+        "assert int(numpy.arange(5).sum()) == 10"
+    )
+    if graphical_source is not None:
+        code += (
+            '\nimport importlib.util\n'
+            f"s = importlib.util.spec_from_file_location('science_probe', {str(graphical_source)!r})\n"
+            "r = importlib.util.module_from_spec(s)\ns.loader.exec_module(r)\n"
+            "assert r.gui(p)['opencv_highgui_window']"
+        )
+    with tempfile.TemporaryDirectory(prefix='science-kernel-') as tmp:
+        env = dict(os.environ, IPYTHONDIR=tmp, JUPYTER_CONFIG_DIR=tmp, JUPYTER_RUNTIME_DIR=tmp,
+                   MPLCONFIGDIR=tmp, PYTHONNOUSERSITE='1')
+        if windows:
+            env.update(CONDA_PREFIX=str(prefix), PYTHON_KEYRING_BACKEND='keyring.backends.null.Keyring')
+        manager = KernelManager(connection_file=str(Path(tmp) / 'connection.json'))
+        manager.kernel_spec.argv = [str(python), '-IB', '-m', 'spyder_kernels.console', '-f', '{connection_file}']
+        client = None
+
+        def execute_checked(source):
+            message_id = client.execute(source)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                reply = client.get_shell_msg(timeout=max(.1, deadline - time.monotonic()))
+                if reply['parent_header'].get('msg_id') == message_id:
+                    if reply['content'].get('status') != 'ok':
+                        raise RuntimeError('Kernel execution failed.')
+                    return
+            raise RuntimeError('Kernel execution timed out.')
+
+        try:
+            manager.start_kernel(env=env, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            client = manager.client()
+            client.start_channels()
+            client.wait_for_ready(timeout=80)
+            execute_checked(code + '\nscience_restart_marker = True')
+            manager.restart_kernel(now=True)
+            client.wait_for_ready(timeout=80)
+            execute_checked("assert 'science_restart_marker' not in globals()\n" + code)
+        finally:
+            if client is not None:
+                client.stop_channels()
+            if manager.has_kernel:
+                manager.shutdown_kernel(now=True)
+    return {'first_start': True, 'python_in_science': True, 'ffmpeg_in_science': True, 'ffprobe_in_science': True,
+            'spyder_kernels_console': True, 'restart_and_execute': True, 'combined_gui_tested': graphical_source is not None}

@@ -13,5 +13,11 @@
   "v11": {
     "activate": "fac8b119deef0af028e487071074af725712fc1aab2062ccbdd1891ba8fc07ac",
     "helper": "68f680ca4feb9bca81a592b3271abe736c18939d076078bd1fdad3c45e25b05c"
+  },
+  "v12": {
+    "activate": "bebe6277956b904f49300248939a835b1a16c1b808a19e7b452838bfa8071100",
+    "helper": "4f2e94e62afa9d2208d2b62f6c51814579e6efeecea5bb720051fdc9f6df0829",
+    "deactivate": "6ef06724ea8deca031f7fc353f08200c28fc733f3cd2fa9835e625d4c72c5fc0",
+    "worker": "cc7c2bea3ef2ca64e3a2d582c4b33062667b28477da883dca7ed3c3e9950a542"
   }
 }

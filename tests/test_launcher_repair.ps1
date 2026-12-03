@@ -46,7 +46,13 @@ function Get-SafetyFunctions {
 
 $mockCommon = @'
 function Get-ScienceLayoutByMode { param($Mode) $fixture.Layout }
+function Resolve-ExistingScienceLayout { param($Mode,[switch]$Interactive) $fixture.Layout }
 function Get-ScientificPythonSpyderLauncherPaths { param($Layout) $fixture.Paths }
+function Assert-ScienceUserIntegrationPath {
+    param([string]$Path)
+    if ($nativeWindows) { [ScienceRootNative]::CheckIntegrationFile($Path) }
+    else { Assert-ScienceTransactionPath $Path }
+}
 function Test-ScienceInteractiveConfiguration { $fixture.Case -ne 'noninteractive' }
 function Read-Host {
     param([string]$Prompt)
@@ -93,21 +99,37 @@ function New-Object {
 
 try {
     if (-not $nativeWindows) { $env:SystemRoot = $work }
+    if ($nativeWindows) {
+        Add-Type -Path (Join-Path $source 'science-root-native.cs')
+        Check ([ScienceRootNative]::IsCloudFilesTag([Convert]::ToUInt32('9000F01A', 16))) 'Cloud Files variant rejected.'
+        foreach ($tag in @('A0000003','A000000C','8000001B','9000001C')) {
+            Check (-not [ScienceRootNative]::IsCloudFilesTag([Convert]::ToUInt32($tag, 16))) 'A non-cloud reparse tag was accepted.'
+        }
+    }
     $ownership = (Get-SafetyFunctions @('Get-SciencePreparedInstallationState', 'Assert-ScienceOwnedPrefix',
-        'Assert-ScienceTransactionPath')) -join "`n"
-    $shortcutTest = Get-SafetyFunctions @('Test-ScientificPythonSpyderShortcut')
+        'Assert-ScienceTransactionPath','Set-ScienceAtomicBytes')) -join "`n"
+    $shortcutTest = (Get-SafetyFunctions @('Test-ScientificPythonSpyderShortcut','Get-ScientificPythonSpyderShortcutArguments')) -join "`n"
     $integritySource = (Join-Path $source 'science-integrity.ps1').Replace("'", "''")
     $passed = 0
-    foreach ($name in 'check-only', 'approved', 'repeat', 'decline', 'empty', 'noninteractive',
-                 'wrong-owner', 'wrong-micromamba', 'missing-spyder', 'busy', 'changed', 'foreign-shortcut', 'locked') {
+    $cases = 'check-only', 'approved', 'repeat', 'decline', 'empty', 'noninteractive',
+             'wrong-owner', 'wrong-micromamba', 'missing-spyder', 'busy', 'changed', 'foreign-shortcut', 'locked'
+    if ($nativeWindows) { $cases += 'junction-desktop' }
+    foreach ($name in $cases) {
         $caseRoot = Join-Path $work $name
         $root = Join-Path $caseRoot 'root with spaces'
         $bin = Join-Path $caseRoot 'bin'
-        $desktop = Join-Path $caseRoot 'desktop'
+        $desktop = Join-Path $caseRoot 'redirected desktop with spaces'
         $bundle = Join-Path $caseRoot 'bundle'
         $science = Join-Path $root 'envs/science'
-        foreach ($directory in $bin, $desktop, $bundle, (Join-Path $science 'Scripts')) {
+        foreach ($directory in $bin, $bundle, (Join-Path $science 'Scripts')) {
             [void][IO.Directory]::CreateDirectory($directory)
+        }
+        if ($name -eq 'junction-desktop') {
+            $elsewhere = Join-Path $caseRoot 'outside Desktop'
+            [void][IO.Directory]::CreateDirectory($elsewhere)
+            [void](New-Item -ItemType Junction -Path $desktop -Target $elsewhere)
+        } else {
+            [void][IO.Directory]::CreateDirectory($desktop)
         }
         $micromamba = Join-Path $bin 'micromamba.exe'
         $python = Join-Path $science 'python.exe'
@@ -170,6 +192,7 @@ try {
             'changed' { 'inputs changed' }
             'foreign-shortcut' { 'different shortcut' }
             'locked' { 'process|being used|sharing' }
+            'junction-desktop' { 'redirected integration path' }
         }
         if ($expectedFailure) {
             Check ($failure -match $expectedFailure) "$name returned unexpected result: $failure"

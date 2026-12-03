@@ -305,21 +305,27 @@ function Get-SciencePrefixIdentity {
     return [ScienceRootNative]::Inspect($Layout.Science,$false).Substring(0,25)
 }
 
-function Test-ScienceLegacyEmptyPrefix {
+function Get-ScienceLegacyFreshApproval {
     param($Layout,$State)
     if($State.finalization_stage -cne 'package-commit' -or $State.science_owner_id -or
         $State.approved_transaction -cnotmatch '^science-transaction-[0-9a-f]{32}$' -or
         $State.approved_lock_sha256 -cnotmatch '^[a-f0-9]{64}$'){
-        return $false
+        return
     }
     $receipt=Join-Path (Join-Path $Layout.Tmp $State.approved_transaction) 'approved-lock.json'
-    if(-not [IO.File]::Exists($receipt)){return $false}
+    if(-not [IO.File]::Exists($receipt)){return}
     Assert-ScienceRegularPath $receipt
-    if((Get-ScienceFileSha256 $receipt) -cne $State.approved_lock_sha256){return $false}
+    if((Get-ScienceFileSha256 $receipt) -cne $State.approved_lock_sha256){return}
     $old=Read-ScienceJson $receipt
     if($old.schema -ne 1 -or $old.prefix -ine $Layout.Science -or $old.before -isnot [array] -or $old.before.Count){
-        return $false
+        return
     }
+    return $old
+}
+
+function Test-ScienceLegacyEmptyPrefix {
+    param($Layout,$State)
+    if(-not (Get-ScienceLegacyFreshApproval $Layout $State)){return $false}
     $meta=Join-Path $Layout.Science 'conda-meta'
     Assert-ScienceTransactionPath $meta
     if(-not [IO.Directory]::Exists($meta)){return $false}
@@ -328,6 +334,20 @@ function Test-ScienceLegacyEmptyPrefix {
         $_.Name -cne 'history' -or $_.PSIsContainer -or $_.Length -gt 0 -or
         ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     }).Count
+}
+
+function Test-ScienceLegacyIncomplete {
+    param($Layout,$State)
+    $approval=Get-ScienceLegacyFreshApproval $Layout $State
+    if(-not $approval -or (Test-Path -LiteralPath (Join-Path $Layout.Science '.science-environment-owner'))){return $false}
+    if(Test-ScienceLegacyEmptyPrefix $Layout $State){return $true}
+    if($approval.after -isnot [array] -or -not $approval.after.Count){return $false}
+    $verificationPath=Join-Path (Join-Path $Layout.Tmp $State.approved_transaction) 'commit-verification.json'
+    if(-not [IO.File]::Exists($verificationPath)){return $false}
+    Assert-ScienceRegularPath $verificationPath
+    $verification=Read-ScienceJson $verificationPath
+    return ($verification.completed -is [bool] -and -not $verification.completed -and
+        $verification.transaction_state -cin @('started','state-uncertain','native-failed-state-uncertain','postcheck-failed'))
 }
 
 function Assert-ScienceOwnedPrefix {
@@ -360,12 +380,17 @@ function Get-ScienceRecoveryStatus {
         if(Test-Path -LiteralPath $Layout.Science){return 'unmanaged'}
         return 'new'
     }
-    try {Assert-ScienceOwnedPrefix $Layout $State} catch {return 'unmanaged'}
+    try {
+        if(Test-ScienceLegacyIncomplete $Layout $State){return 'legacy-incomplete'}
+        Assert-ScienceOwnedPrefix $Layout $State
+    } catch {return 'unmanaged'}
     if($State.native_operation -ceq 'create'){return 'interrupted-create'}
-    if(Test-ScienceLegacyEmptyPrefix $Layout $State){return 'legacy-incomplete'}
     try {$null=Get-ScienceRecords $Layout.Science} catch {return 'corrupt'}
     if($State.native_operation -ceq 'update' -or $State.finalization_stage -ceq 'package-commit'){
         return 'interrupted-update'
+    }
+    if ($State.finalization_stage -in @('verified-packages','powershell-hook','opencl','launchers','installer-support','runtime')) {
+        return 'finalization-pending'
     }
     return 'managed'
 }
@@ -417,8 +442,30 @@ function Set-SciencePendingOperation {
     Write-ScienceTransactionJson $Layout.State $State
 }
 
+function Invoke-ScienceFinalization {
+    param($Layout, $State, [scriptblock]$AfterSync, [switch]$RefreshPixbuf)
+    try {
+        if ($RefreshPixbuf) { Update-SciencePixbufCache $Layout }
+        if ($AfterSync) { & $AfterSync $State }
+    } catch {
+        $failure = $_
+        $location = $failure.InvocationInfo
+        # A local PowerShell error can contain account names and paths. Save only its location and type.
+        $State | Add-Member -NotePropertyName finalization_error -NotePropertyValue @{
+            phase = $State.finalization_stage
+            script = [IO.Path]::GetFileName($location.ScriptName)
+            line = $location.ScriptLineNumber
+            exception_type = $failure.Exception.GetType().Name
+        } -Force
+        try { Write-ScienceTransactionJson $Layout.State $State }
+        catch { Write-Warning 'The finalization error could not be saved to the installer state.' }
+        Write-Host ("Finalization phase: {0}`n{1}" -f $State.finalization_stage, $location.PositionMessage)
+        throw $failure
+    }
+}
+
 function Invoke-ScienceEnvironmentSync {
-    param($Layout,[string[]]$Packages,[switch]$Repair,[switch]$RemovePyTorch,[scriptblock]$AfterSync)
+    param($Layout,[string[]]$Packages,[switch]$Repair,[switch]$RemovePyTorch,[switch]$FinalizeOnly,[scriptblock]$AfterSync)
     if(-not (Test-ScienceInteractiveConfiguration)){throw 'Package management requires an interactive console.'}
     foreach($path in @($Layout.Root,$Layout.Pkgs,$Layout.Tmp,$Layout.Science,$Layout.Micromamba)){
         Assert-ScienceTransactionPath $path
@@ -448,8 +495,8 @@ function Invoke-ScienceEnvironmentSync {
         $status=Get-ScienceRecoveryStatus $Layout $state
         switch($status){
             'unmanaged' {throw 'The selected Science prefix lacks verified ownership. It was preserved.'}
-            'legacy-incomplete' {throw 'An incomplete 0.9.3 installation was found. Use menu 5 to remove it, then use menu 1 to recreate it.'}
-            'interrupted-create' {throw 'An interrupted fresh installation was found. Use menu R or 5 before creating it again.'}
+            'legacy-incomplete' {throw 'An incomplete 0.9.3 installation was found. Use menu R to review recovery.'}
+            'interrupted-create' {throw 'An interrupted fresh installation was found. Use menu R before creating it again.'}
             'corrupt' {throw 'The package database cannot be read. Use Diagnostics and preserve any needed files before an explicit rebuild.'}
             'interrupted-update' {Write-Warning 'The prior update was interrupted. Micromamba will review the installed package state. Menu R can be used to retry direct requests.'}
         }
@@ -457,6 +504,14 @@ function Invoke-ScienceEnvironmentSync {
         if(-not $existing -and ($Repair -or $RemovePyTorch)){throw 'This action requires an existing Science environment.'}
         Assert-ScienceNotInUse $Layout
         $before=Get-ScienceRecords $Layout.Science
+        if ($FinalizeOnly) {
+            if ($status -cne 'finalization-pending' -or -not $AfterSync -or $Repair -or $RemovePyTorch) {
+                throw 'No verified package transaction is awaiting finalization.'
+            }
+            Assert-ScienceRequestedPackages $before $Packages $configuration
+            Invoke-ScienceFinalization $Layout $state $AfterSync -RefreshPixbuf:($state.finalization_stage -ceq 'verified-packages')
+            return $true
+        }
         $torchNames=@('pytorch','pytorch-cpu','pytorch-gpu')
         if($RemovePyTorch){
             $Packages=@($Packages | Where-Object {$torchNames -cnotcontains (Get-ScienceSpecName $_ $configuration.Channels)})
@@ -500,29 +555,29 @@ function Invoke-ScienceEnvironmentSync {
             }
         }
 
-        $profile=@($solvePackages)
+        $solverSpecs=@($solvePackages)
         $runtimeRetry=$false
         if($cuda){
-            $profile+=@("cuda-version<$($cuda.RuntimeLimit)","cuda-arch<=$($cuda.Architecture)")
+            $solverSpecs+=@("cuda-version<$($cuda.RuntimeLimit)","cuda-arch<=$($cuda.Architecture)")
         }
         $request=@{existing=$existing;operation=$operation;channels=@($configuration.Channels)
-            specs=$profile;repair=[bool]$Repair}
+            specs=$solverSpecs;repair=[bool]$Repair}
         $requiresPackageApproval=$false
         if($cuda -or $RemovePyTorch){
             if($cuda){$fallback=@{Settings=$cuda;Tool=$null}}
-            $probe=Get-ScienceNativeResult $Layout ($arguments+$profile) $environment $fallback $request
+            $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
             $conflict=$probe.Stdout+$probe.Stderr
             if($probe.ExitCode -ne 0 -and $cuda -and -not $cuda.NativeArch -and $conflict -cmatch '\b__cuda_arch\b'){
                 Write-Host 'Micromamba could not satisfy CEP 46. Checking with the isolated hardware-verified Conda fallback.'
                 $fallback.Tool=Initialize-ScienceCudaTool $Layout
-                $probe=Get-ScienceNativeResult $Layout ($arguments+$profile) $environment $fallback $request
+                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
                 $conflict=$probe.Stdout+$probe.Stderr
             }
             if($probe.ExitCode -ne 0 -and $cuda -and $cuda.MinorLimit -and
                 $configuration.Channels -ccontains 'conda-forge' -and $conflict -match '\bcuda-version\b'){
-                $profile=$solvePackages+@("conda-forge::cuda-version>=13,<$($cuda.MinorLimit)","cuda-arch<=$($cuda.Architecture)")
-                $request.specs=$profile
-                $probe=Get-ScienceNativeResult $Layout ($arguments+$profile) $environment $fallback $request
+                $solverSpecs=$solvePackages+@("conda-forge::cuda-version>=13,<$($cuda.MinorLimit)","cuda-arch<=$($cuda.Architecture)")
+                $request.specs=$solverSpecs
+                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
                 $runtimeRetry=$true
             }
             if($probe.ExitCode -ne 0){throw "Native package solve failed (exit $($probe.ExitCode)). $($probe.Stderr) $($probe.Stdout)"}
@@ -559,7 +614,7 @@ function Invoke-ScienceEnvironmentSync {
         try {
             if($existing -and -not $RemovePyTorch){$guard=Start-ScienceGtkGuard $Layout $before}
             $start=[Diagnostics.Stopwatch]::StartNew()
-            $result=Get-ScienceNativeResult $Layout ($arguments+$profile) $environment $fallback $request -Console
+            $result=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request -Console
             Write-Host ('Package manager elapsed: {0:n1} seconds' -f $start.Elapsed.TotalSeconds)
         } finally {
             if($guard){Stop-ScienceGtkGuard $guard $Layout}
@@ -583,7 +638,11 @@ function Invoke-ScienceEnvironmentSync {
         $after=Get-ScienceRecords $Layout.Science
         $historyChanged=(Get-ScienceHistoryStamp $Layout) -cne $historyBefore
         $changed=(Get-SciencePackageIdentities $after) -cne (Get-SciencePackageIdentities $before)
-        if(-not $changed -and -not $historyChanged -and ($RemovePyTorch -or $Repair -or $missing.Count -or $requiresPackageApproval -or -not $cuda)){
+        # A zero exit without history can also be a declined plan. A previously
+        # verified finalization is independent of that ambiguous package outcome.
+        $unverifiedNoChange=-not $cuda -and $status -cne 'finalization-pending'
+        if(-not $changed -and -not $historyChanged -and ($RemovePyTorch -or $Repair -or $missing.Count -or
+            $requiresPackageApproval -or $priorOperation -or $unverifiedNoChange)){
             $state.PSObject.Properties.Remove('native_operation')
             if($priorOperation){$state | Add-Member -NotePropertyName native_operation -NotePropertyValue $priorOperation -Force}
             Write-ScienceTransactionJson $Layout.State $state
@@ -605,11 +664,11 @@ function Invoke-ScienceEnvironmentSync {
         }
         $state.PSObject.Properties.Remove('native_operation')
         if(-not $existing -or $changed -or $Repair -or $priorOperation -or $state.finalization_stage -cne 'complete' -or
-            $state.installer_version -cne $configuration.InstallerVersion){
+            $state.installer_version -cne $configuration.InstallerVersion -or $state.installer_revision -ne $configuration.Revision){
+            $refreshPixbuf=$changed -or -not $existing -or $state.finalization_stage -ceq 'verified-packages'
             $state | Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'verified-packages' -Force
             Write-ScienceTransactionJson $Layout.State $state
-            if($changed -or -not $existing){Update-SciencePixbufCache $Layout}
-            if($AfterSync){& $AfterSync $state}
+            Invoke-ScienceFinalization $Layout $state $AfterSync -RefreshPixbuf:$refreshPixbuf
         } else {
             Write-ScienceTransactionJson $Layout.State $state
             Write-Host 'Science package state and installer support are current.'
@@ -657,8 +716,7 @@ function Get-ScienceDeepPayloadReport {
             $rel=[string]$entry._path
             # These files are generated or modified by Python or reviewed Windows post-link hooks.
             if($rel -match '\.(pyc|pyo)$' -or $entry.path_type -cne 'hardlink' -or
-               ($r.name -ceq 'spyder-base' -and $rel -imatch '^(Menu/spyder-menu\.json|Scripts/(gui-64\.exe|spyder-script\.py))$') -or
-               ($r.name -ceq 'khronos-opencl-icd-loader' -and $rel -imatch '(?:khronos-opencl-icd-loader_(?:de)?activate|opencl-helper)\.bat$')){$unverified++;continue}
+               ($r.name -ceq 'spyder-base' -and $rel -imatch '^(Menu/spyder-menu\.json|Scripts/(gui-64\.exe|spyder-script\.py))$')){$unverified++;continue}
             if($installed.Count -and -not $installed.ContainsKey($rel)){
                 $candidates=@($aliases[$rel] | Where-Object {$_})
                 if($candidates.Count -ne 1){
@@ -689,6 +747,13 @@ function Set-SciencePackageDiagnostics {
         $state=Get-SciencePreparedInstallationState $Layout
         $Report.recovery_status=Get-ScienceRecoveryStatus $Layout $state
         $Report.finalization_stage=$state.finalization_stage
+        $failure=$state.finalization_error
+        if ($failure.phase -ceq $state.finalization_stage -and
+            $failure.phase -in @('verified-packages','powershell-hook','opencl','launchers','installer-support','runtime') -and
+            $failure.script -match '^[a-zA-Z0-9_-]+\.ps1$' -and $failure.exception_type -match '^[a-zA-Z0-9_]+$' -and
+            ($failure.line -is [int] -or $failure.line -is [long])) {
+            $Report.finalization_error=@{phase=$failure.phase;script=$failure.script;line=$failure.line;exception_type=$failure.exception_type}
+        }
     } catch {$Report.recovery_status='unmanaged'}
     $Report.legacy_transaction_count=@(Get-ChildItem -LiteralPath $Layout.Tmp -Filter 'science-transaction-*' -Directory -ErrorAction SilentlyContinue).Count
     $Report.legacy_package_repair_backup=[IO.Directory]::Exists((Join-Path $Layout.Root '.science-package-recovery'))
@@ -705,6 +770,7 @@ function Set-SciencePackageDiagnostics {
     $Report.package_database_issues=@($problems.ToArray())
     $Report.package_database_status=if($problems.Count){'REPAIR_REQUIRED'}else{'PASS'}
     $Report.runtime_status='UNAVAILABLE'
+    $Report.opencl=@{compiled=$null;available=$null;enabled=$null}
     $python=Join-Path $Layout.Science 'python.exe'
     if([IO.File]::Exists($python) -and $records){
         try {
@@ -712,12 +778,16 @@ function Set-SciencePackageDiagnostics {
             $path=Get-ScienceSpyderPath -OriginalPath $env:Path -Science $Layout.Science
             $probe=@('-I','-B',(Join-Path $PSScriptRoot 'science-runtime-check.py'),
                 '--prefix',$Layout.Science,'--output',(Join-Path $OutputDirectory 'runtime.json'))
-            if(-not $Deep){$probe+='--quick'}
+            if(-not $Deep){$probe+=@('--quick','--opencl')}
             $start=[Diagnostics.Stopwatch]::StartNew()
             $result=Invoke-ScienceNative $python $probe @{PATH=$path} -TimeoutSeconds 900
             $Report.validation_seconds=[Math]::Round($start.Elapsed.TotalSeconds,1)
             $Report.runtime_probe_exit=$result.ExitCode
             $Report.runtime_status=if($result.ExitCode -eq 0){'PASS'}else{'FAIL'}
+            $runtime=Read-ScienceJson (Join-Path $OutputDirectory 'runtime.json')
+            foreach ($key in @('compiled','available','enabled')) {
+                if ($runtime.opencl.$key -is [bool]) { $Report.opencl[$key]=$runtime.opencl.$key }
+            }
         } catch {$Report.runtime_status='PROBE_FAILED'}
     }
 }

@@ -22,6 +22,18 @@ def load(name, path):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_graphical_validation_with_no_terminal_records_only_skips(self):
+        graphical = load('science_graphical', ROOT / 'shared/science_graphical.py')
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'graphical.json'
+            with patch.object(graphical.sys.stdin, 'isatty', return_value=False), patch('builtins.print'):
+                self.assertEqual(graphical.review(output), 2)
+            report = json.loads(output.read_text())
+            self.assertEqual(report['status'], 'MANUAL VERIFICATION REQUIRED')
+            self.assertEqual(len(report['checks']), 12)
+            self.assertTrue(all(result == {'automatic': 'SKIP', 'visual': 'SKIP'}
+                                for result in report['checks'].values()))
+
     @unittest.skipUnless(sys.platform.startswith('linux') and Path('/usr/bin/python3').is_file(),
                          'Ubuntu control commands require the system Python')
     def test_control_commands_survive_broken_active_science_python(self):
@@ -65,12 +77,17 @@ class DistributionTests(unittest.TestCase):
                            check=True, capture_output=True, text=True, timeout=45)
             for platform, launcher in [('linux', '07-test-usb-camera.sh'), ('windows', '07-TEST-USB-CAMERA.cmd')]:
                 name = f'scientific-python-v0.9.4-{platform}'
+                digest = hashlib.sha256((temp / (name + '.zip')).read_bytes()).hexdigest()
+                self.assertEqual((temp / (name + '.zip.sha256')).read_text(), f'{digest}  {name}.zip\n')
                 with ZipFile(temp / (name + '.zip')) as archive:
                     self.assertIsNone(archive.testzip())
                     self.assertTrue(all(info.date_time == (2000, 1, 1, 0, 0, 0) for info in archive.infolist()))
                     self.assertIn(f'{name}/{platform}/{launcher}', archive.namelist())
                     self.assertIn(f'{name}/shared/science-camera.py', archive.namelist())
                     self.assertIn(f'{name}/shared/science_reporting.py', archive.namelist())
+                    self.assertIn(f'{name}/shared/science_graphical.py', archive.namelist())
+                    if platform == 'linux':
+                        self.assertEqual(archive.getinfo(f'{name}/linux/00-menu.sh').external_attr >> 16, 0o100755)
                     if platform == 'windows':
                         self.assertIn(f'{name}/windows/10-remove-micromamba-executable.ps1', archive.namelist())
                     archive.extractall(temp)

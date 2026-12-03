@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from audit_release import ROOT, audit, public_files
+from audit_release import ROOT, audit, digest, public_files
 
 PLATFORMS = ('linux', 'windows')
 
@@ -23,9 +23,16 @@ def write_entry(archive, root, entry, name):
     # A date inside the ZIP range survives extraction across time zones.
     info = ZipInfo((Path(name) / entry.relative_to(root)).as_posix(), (2000, 1, 1, 0, 0, 0))
     info.create_system = 3
-    mode = 0o100755 if entry.stat().st_mode & 0o111 else 0o100644
+    content = entry.read_bytes()
+    # Filesystem execute bits vary on Windows and DrvFS. Linux shebang files
+    # need the same permissions in a ZIP rebuilt from either platform.
+    mode = 0o100755 if entry.is_relative_to(root / 'linux') and content.startswith(b'#!') else 0o100644
     info.external_attr = mode << 16
-    archive.writestr(info, entry.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
+    archive.writestr(info, content, compress_type=ZIP_DEFLATED, compresslevel=9)
+
+
+def write_checksum(path):
+    path.with_suffix('.zip.sha256').write_bytes(f'{digest(path)}  {path.name}\n'.encode('ascii'))
 
 
 def build(root, output):
@@ -43,6 +50,7 @@ def build(root, output):
             for entry in files:
                 if entry.parts[0] in (platform, 'shared', 'LICENSE', 'THIRD_PARTY_NOTICES.md'):
                     write_entry(archive, root, root / entry, name)
+        write_checksum(path)
         archives.append(path)
     return archives
 
@@ -59,8 +67,9 @@ def build_candidate(root, output, candidate):
     path = output / (name + '.zip')
     entries = public_files(root)
     with ZipFile(path, 'x', ZIP_DEFLATED) as archive:
-        for entry in sorted(entries):
+        for entry in entries:
             write_entry(archive, root, entry, name)
+    write_checksum(path)
     return path
 
 

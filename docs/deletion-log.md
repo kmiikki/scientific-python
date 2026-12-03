@@ -1,5 +1,11 @@
 # Installer deletion log
 
+## 0.9.4 RC2 OpenCL workaround
+
+Windows removed `patch-opencl.ps1`, both OpenCL menu actions and the `opencl/` activation, deactivation, helper and worker files. These files routed the older loader's batch activation through a private ASCII scratch location to handle OpenCL vendor paths in Windows shells.
+
+The installed OpenCV 5.1 Qt6 build used for acceptance has OpenCL compiled out. RC2 restores the verified original hooks for the qualified legacy loader build and removes recognized installer leftovers. Migration uses atomic file replacement and keeps package records, cache links and package-manager dependencies. The immutable checksums in `opencl-approved.json` cover only legacy migration. [Testing and scope](testing.md#094-rc2-verification)
+
 ## 0.9.4 package workflow
 
 | 0.9.3 implementation | 0.9.4 replacement |

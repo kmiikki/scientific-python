@@ -73,6 +73,22 @@ class UbuntuOwnershipTests(unittest.TestCase):
         self.assertFalse((self.root / '.science-root-owner.json').exists())
         self.assertEqual((self.other / 'user.txt').read_text(), 'independent')
 
+    def test_package_success_and_finalization_are_independent(self):
+        self.mark_prefix()
+        self.write_receipt(native_schema=1)
+        (self.meta / 'python.json').rename(self.meta / 'python-3.14.0-h0_0.json')
+        self.write_state(status='packages_ready')
+        self.assertEqual(manager.transaction_state(self.root), {
+            'environment_state': 'finalization_pending', 'repair_required': True})
+        self.write_state()
+        self.assertEqual(manager.transaction_state(self.root), {'environment_state': 'ready', 'repair_required': False})
+        for field, value, issue in [('phase', 'complete', 'invalid_phase'),
+                                    ('micromamba_exe', 'bin/micromamba', 'invalid_executable')]:
+            with self.subTest(field=field):
+                self.write_receipt(native_schema=1, **{field: value})
+                self.assertEqual(manager.transaction_state(self.root), {
+                    'environment_state': 'unmanaged', 'repair_required': True, 'ownership_issue': issue})
+
     def test_legacy_receipt_requires_matching_state_and_conda_records(self):
         self.write_receipt()
         self.assertTrue(manager.removal_ownership(self.root))

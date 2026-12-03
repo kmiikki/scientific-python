@@ -7,8 +7,13 @@ function Get-ScienceSharedDirectory {
 }
 function Assert-ScienceRegularPath {
     param([string]$Path)
-    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Expected regular file: $Path" }
+    $nativePath=if ([IO.Path]::IsPathRooted($Path)) { $Path } else {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    }
+    $item=[IO.FileInfo]::new($nativePath)
+    if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected regular file: $Path"
+    }
     $parent=$item.Directory
     while ($parent) {
         if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Redirected path: $Path" }

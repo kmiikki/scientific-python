@@ -32,6 +32,9 @@ try{
     }
     foreach($name in $plan.Integration.Keys){Write-Host "Clear directory setting: $name"}
     foreach($path in $plan.RemoveRegistrations){Write-Host "Remove environment registration: $path"}
+    foreach($path in $inventory.Registry.Paths | Where-Object { $plan.RemoveRegistrations -notcontains $_ }) {
+        Write-Host "Keep environment registration: $path"
+    }
     if(-not (Test-ScienceRemovalConfirmations $plan.Root $selection.IsDefault)){Write-Host 'Cancelled. Nothing was removed.';exit 0}
     $report=Invoke-ScienceTotalRemoval $plan {
         $now=Get-ScienceCleanupInventory $ScienceRelease.MicromambaSha256

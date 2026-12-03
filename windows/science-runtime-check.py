@@ -58,7 +58,7 @@ def package_selection(prefix,imports=(),records=None):
     return _package_report.coverage(_user,_DEFAULTS,package_records(prefix) if records is None else records,imports)
 
 
-def checks(prefix=None, gui=False, quick=False):
+def checks(prefix=None, gui=False, quick=False, inspect_opencl=False):
     prefix = Path(prefix or sys.prefix).resolve()
     result = {'schema': 12, 'scope': 'quick' if quick else 'validation',
               'checks': {}, 'versions': {}, 'tools': {}, 'optional': {}}
@@ -111,6 +111,9 @@ def checks(prefix=None, gui=False, quick=False):
           Version(RELEASE['OpenCV']) <= Version(cv2.__version__) < Version(RELEASE['OpenCVMaxExclusive']))
     check('ffmpeg_gpl_variant', lambda: record_ok('ffmpeg',None,r'^gpl') and any(r.get('name')=='ffmpeg' and Version(RELEASE['FFmpeg'])<=Version(r['version'])<Version(RELEASE['FFmpegMaxExclusive']) for r in records))
     info = check('opencv_build_information', lambda: cv2.getBuildInformation()) or ''
+    if inspect_opencl or not quick:
+        result['opencl'] = (_package_report.opencv_opencl(cv2, prefix, info) if cv2 is not None else
+                            dict.fromkeys(('compiled', 'available', 'enabled')))
     check('opencv_highgui_qt6', lambda: bool(re.search(r'GUI:\s+QT6', info)))
     check('opencv_ffmpeg_videoio', lambda: bool(re.search(r'FFMPEG:\s+YES', info)))
     check('opencv_directshow_backend', lambda: cv2.CAP_DSHOW in cv2.videoio_registry.getBackends())
@@ -127,6 +130,7 @@ def checks(prefix=None, gui=False, quick=False):
         return result
 
     result['checks']['reporting'] = _package_report.reporting_probe(_names)
+    check('spyder_kernels_console', lambda: _package_report.spyder_kernel_probe(prefix))
     ff=tools['ffmpeg']; probe=tools['ffprobe']
     def capabilities():
         for flag,features in [('-devices',['dshow','lavfi']),('-encoders',['ffv1','libx264']),
@@ -179,10 +183,11 @@ if __name__=='__main__':
     parser.add_argument('--output')
     parser.add_argument('--gui',action='store_true')
     parser.add_argument('--quick', action='store_true', help='Run installation smoke checks without media or compiler validation.')
+    parser.add_argument('--opencl', action='store_true', help='Include OpenCV OpenCL status in a diagnostic Quick Check.')
     args=parser.parse_args()
     if args.quick and args.gui:
         parser.error('--gui requires the full Validation run.')
-    try: result=checks(args.prefix,args.gui,args.quick)
+    try: result=checks(args.prefix,args.gui,args.quick,args.opencl)
     except Exception as exc:
         result={'success':False,'error_type':type(exc).__name__,'package_selection':package_selection(Path(args.prefix or sys.prefix))}
     payload=json.dumps(result,ensure_ascii=True,indent=2)
