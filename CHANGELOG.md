@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.9.3 – Unreleased
+## 0.9.4 development
+
+- Return the installer to a Micromamba frontend. Micromamba shows and confirms its actual plan and uses its normal cache, package validation and progress. Remove the installer-managed archive staging, private transaction channels, offline locked replays and Windows package transaction timeout.
+- Preserve user package selections and independent additions. Apply approved changes to recognized release defaults, including the supported Spyder 6.x range. Keep all accepted default requests in the first fresh installation.
+- Preserve the CUDA hardware and compiler checks. Use isolated Conda for verified CEP 46 compatibility when needed, with Conda's native plan and confirmation.
+- Record fresh install ownership before package work. Distinguish incomplete creation, interrupted Update, damaged metadata and unknown ownership. Retain evidence from older installations for review.
+- Keep quick installation checks and separate deeper Validation. Preserve Windows OpenCL, Ubuntu Fontconfig and desktop integration. Fix the generated elevated Windows Long Path command while using the original installation identity.
+- Document the [architecture](docs/architecture.md), [deletion log](docs/deletion-log.md) and [native acceptance procedures](docs/release-checklist.md#native-acceptance-checklist).
+
+## 0.9.3 development
 
 ### Recovery and reliability
 

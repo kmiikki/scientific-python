@@ -442,7 +442,7 @@ function Set-SciencePyTorchRequest {
 }
 
 function Select-ScienceOptionalPackages {
-    param([switch]$Fresh)
+    param([switch]$Fresh,[ref]$RemovePyTorch)
     if(-not (Test-ScienceInteractiveConfiguration)){throw 'Optional package selection requires an interactive console.'}
     $path=Get-ScienceConfigurationPath
     Assert-ScienceRegularPath $path
@@ -460,7 +460,7 @@ function Select-ScienceOptionalPackages {
     }
     Write-Host '1  PyTorch CPU'
     Write-Host '2  PyTorch NVIDIA CUDA'
-    if(-not $Fresh){Write-Host 'R  Remove the PyTorch request'}
+    if(-not $Fresh){Write-Host 'R  Remove PyTorch'}
     Write-Host 'Q  Back'
     $prompt=if($Fresh){'PyTorch [0]'}else{'Optional packages'}
     $choices=if($Fresh){'0','1','2'}else{'1','2','r'}
@@ -481,16 +481,20 @@ function Select-ScienceOptionalPackages {
         }
         break
     }
-    if($choice -eq 'r' -and (Read-Host 'Remove the configuration request only? [y/N]').Trim() -notmatch '^(?i:y|yes)$'){
-        return $false
+    if($choice -eq 'r'){
+        if(-not $RemovePyTorch){throw 'Use the optional-package menu to review native package removal.'}
+        if((Read-Host 'Show the native PyTorch removal plan? [y/N]').Trim() -notmatch '^(?i:y|yes)$'){
+            return $false
+        }
+        if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String($original)){
+            throw 'Configuration changed during review; start again.'
+        }
+        $RemovePyTorch.Value=$true
+        return $true
     }
-    $selected=@{'0'='remove';'1'='cpu';'2'='cuda';'r'='remove'}[$choice]
+    $selected=@{'0'='remove';'1'='cpu';'2'='cuda'}[$choice]
     $backup=Set-SciencePyTorchRequest -Choice $selected -Path $path -ExpectedBytes $original
     if($backup){Write-Host ('Previous package configuration saved to '+$backup)}
-    if($choice -eq 'r'){
-        Write-Host 'PyTorch is no longer requested. Installed packages were preserved.'
-        return $false
-    }
     if($choice -eq '0'){Write-Host 'No PyTorch selected.'}
     else{Write-Host ('PyTorch '+$selected.ToUpperInvariant()+' selected.')}
     return $true

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from packaging.version import Version
 
 def file_hash(path):
     with Path(path).open('rb') as stream:
@@ -39,7 +40,7 @@ def acceptance(prefix, expected_opencv='5.1.0', expected_hdf5='1.14.6', temp_roo
     records={r['name']:r for p in (prefix/'conda-meta').glob('*.json') for r in [json.loads(p.read_text(encoding='utf-8-sig'))]}
     result['package_builds']={n:{'version':records[n]['version'],'build':records[n]['build']} for n in ['python','spyder','hdf5','h5py','libnetcdf','netcdf4','xarray','opencv','ffmpeg','pyarrow'] if n in records}
     check('python_314',lambda:sys.version_info[:2]==(3,14))
-    check('spyder_618',lambda:records['spyder']['version']=='6.1.8')
+    check('spyder_supported_version', lambda: Version('6.1.8') <= Version(records['spyder']['version']) < Version('7'))
     check('hdf5_package_version',lambda:records['hdf5']['version']==expected_hdf5)
     check('opencv_package_version_qt6',lambda:records['opencv']['version']==expected_opencv and records['opencv']['build'].startswith('qt6'))
     check('ffmpeg_package_9_gpl',lambda:records['ffmpeg']['version'].startswith('9.') and records['ffmpeg']['build'].startswith('gpl'))

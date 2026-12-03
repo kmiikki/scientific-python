@@ -63,7 +63,7 @@ catch {
 
 try {
     . (Join-Path $PSScriptRoot 'science-config.ps1')
-    . (Join-Path $PSScriptRoot 'science-transaction.ps1')
+    . (Join-Path $PSScriptRoot 'science-update.ps1')
     $installerPolicy = Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
     foreach($target in @($layout.Root,$layout.Science,$layout.Micromamba,$layout.State)){
         Assert-ScienceTransactionPath $target
@@ -140,7 +140,7 @@ if (-not $longPathsBefore -or $needsAclSetup) {
     $escapedRoot = $layout.Root.Replace("'", "''")
     $escapedSid = $layout.Sid.Replace("'", "''")
     $setLongPaths = if ($longPathsBefore) { '$false' } else { '$true' }
-    $setupSafeAcl = if ($layout.Mode -eq 'Safe') { '$true' } else { '$false' }
+    $setupSafeAcl = if ($needsAclSetup) { '$true' } else { '$false' }
 
     $adminCode = @"
 `$ErrorActionPreference = 'Stop'
@@ -151,10 +151,7 @@ if (-not $longPathsBefore -or $needsAclSetup) {
 `$setupSafeAcl = $setupSafeAcl
 
 if (`$setLongPaths) {
-    Set-ItemProperty `
-        -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
-        -Name 'LongPathsEnabled' `
-        -Value 1
+    Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1
 }
 
 if (`$setupSafeAcl) {
@@ -167,30 +164,39 @@ if (`$setupSafeAcl) {
     `$propNone = [Security.AccessControl.PropagationFlags]::None
     `$allow = [Security.AccessControl.AccessControlType]::Allow
 
+    foreach (`$directory in @(`$parentRoot, `$userRoot)) {
+        if (Test-Path -LiteralPath `$directory) {
+            `$item = Get-Item -LiteralPath `$directory -Force
+            if (-not `$item.PSIsContainer -or (`$item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Unsafe Safe layout directory: `$directory"
+            }
+        }
+    }
+
     if (-not (Test-Path -LiteralPath `$parentRoot -PathType Container)) {
-        New-Item -ItemType Directory -Path `$parentRoot -Force | Out-Null
+        New-Item -ItemType Directory -Path `$parentRoot | Out-Null
+        `$parentAcl = New-Object Security.AccessControl.DirectorySecurity
+        `$parentAcl.SetAccessRuleProtection(`$true, `$false)
+        `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            `$systemSid, 'FullControl', `$inherit, `$propNone, `$allow)))
+        `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            `$adminsSid, 'FullControl', `$inherit, `$propNone, `$allow)))
+        `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            `$usersSid, 'ReadAndExecute', `$none, `$propNone, `$allow)))
+        Set-Acl -LiteralPath `$parentRoot -AclObject `$parentAcl
     }
 
-    `$parentAcl = New-Object Security.AccessControl.DirectorySecurity
-    `$parentAcl.SetAccessRuleProtection(`$true, `$false)
-    `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-        `$systemSid, 'FullControl', `$inherit, `$propNone, `$allow)))
-    `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-        `$adminsSid, 'FullControl', `$inherit, `$propNone, `$allow)))
-    `$parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-        `$usersSid, 'ReadAndExecute', `$none, `$propNone, `$allow)))
-    Set-Acl -LiteralPath `$parentRoot -AclObject `$parentAcl
-
-    if (-not (Test-Path -LiteralPath `$userRoot -PathType Container)) {
-        New-Item -ItemType Directory -Path `$userRoot -Force | Out-Null
+    if (Test-Path -LiteralPath `$userRoot -PathType Container) {
+        `$userAcl = Get-Acl -LiteralPath `$userRoot
+    } else {
+        New-Item -ItemType Directory -Path `$userRoot | Out-Null
+        `$userAcl = New-Object Security.AccessControl.DirectorySecurity
+        `$userAcl.SetAccessRuleProtection(`$true, `$false)
+        `$userAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            `$systemSid, 'FullControl', `$inherit, `$propNone, `$allow)))
+        `$userAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            `$adminsSid, 'FullControl', `$inherit, `$propNone, `$allow)))
     }
-
-    `$userAcl = New-Object Security.AccessControl.DirectorySecurity
-    `$userAcl.SetAccessRuleProtection(`$true, `$false)
-    `$userAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-        `$systemSid, 'FullControl', `$inherit, `$propNone, `$allow)))
-    `$userAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-        `$adminsSid, 'FullControl', `$inherit, `$propNone, `$allow)))
     `$userAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
         `$userSid, 'Modify', `$inherit, `$propNone, `$allow)))
     Set-Acl -LiteralPath `$userRoot -AclObject `$userAcl

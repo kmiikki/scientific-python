@@ -1,6 +1,6 @@
 # Release package additions and verification — v0.1.0
 
-This historical report records the seven-package configuration update. See the [current configuration guide](configuration.md) for v0.9.2.
+This historical report records the seven-package configuration update. See the [current configuration guide](configuration.md) for 0.9.4 behavior.
 
 ## Root cause
 

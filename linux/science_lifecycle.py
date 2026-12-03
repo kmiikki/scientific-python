@@ -3,31 +3,6 @@ import hashlib
 import os
 import re
 from pathlib import Path
-import stat
-
-
-def tree_metadata(path):
-    """No symlink traversal. Content hashes for conda metadata, stats for payloads."""
-    path=Path(path)
-    if not path.exists():return None
-    result={}
-    def unreadable(error):raise error
-    for directory,dirs,files in os.walk(path,followlinks=False,onerror=unreadable):
-        for name in dirs+files:
-            file=Path(directory)/name;info=file.lstat();key=str(file.relative_to(path))
-            row=[stat.S_IFMT(info.st_mode),stat.S_IMODE(info.st_mode)]
-            if file.is_symlink():row+=['link',os.readlink(file)]
-            elif file.is_file():
-                row+=[info.st_size,info.st_mtime_ns]
-                if file.parent.name=='conda-meta':row.append(hashlib.sha256(file.read_bytes()).hexdigest())
-            result[key]=row
-    return result
-
-
-def other_environments(root):
-    envs=Path(root)/'envs'
-    if not envs.is_dir():return {}
-    return {path.name:tree_metadata(path) if not path.is_symlink() else ['symlink',os.readlink(path)] for path in envs.iterdir() if path.name!='science'}
 
 
 def entry_stamp(info):
@@ -96,4 +71,4 @@ def verify(root,home,mm,before,launcher_paths,registry_other_lines,registry_path
             native={'status':'PASS' if value.returncode==0 and bool(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9_.-]+)?',value.stdout.strip())) else 'FAIL','version':value.stdout.strip(),'exit_code':value.returncode}
         except (OSError, __import__('subprocess').SubprocessError) as error:
             native={'status':'FAIL','reason':str(error)}
-    return {'status':'PASS' if not remaining and preserved and registry_preserved and native['status']=='PASS' else 'FAIL','science_removed':not prefix.exists(),'science_registration_removed':not registered,'owned_launchers_removed':not any(Path(p).exists() for p in launcher_paths),'remaining_targets':remaining,'other_environments':'PRESERVED' if preserved else 'FAIL','registry_other_lines':'PRESERVED' if registry_preserved else 'FAIL','micromamba':native,'cache_and_user_files':'PRESERVED' if preserved else 'FAIL','preservation_scope':'Directory identities, metadata of sibling environment entries, top-level cache entries and unmanaged root files, Bashrc metadata, Micromamba SHA-256 and exact retained registry lines.','retained_reports':'Installer logs, transaction locks, diagnostics and owned settings are intentionally retained.','instruction':None if not remaining and preserved else 'Do not delete the root or shared cache. Review remaining_targets and the preservation findings before retrying science removal.'}
+    return {'status':'PASS' if not remaining and preserved and registry_preserved and native['status'] in ('PASS', 'PENDING') else 'FAIL','science_removed':not prefix.exists(),'science_registration_removed':not registered,'owned_launchers_removed':not any(Path(p).exists() for p in launcher_paths),'remaining_targets':remaining,'other_environments':'PRESERVED' if preserved else 'FAIL','registry_other_lines':'PRESERVED' if registry_preserved else 'FAIL','micromamba':native,'cache_and_user_files':'PRESERVED' if preserved else 'FAIL','preservation_scope':'Directory identities, metadata of sibling environment entries, top-level cache entries and unmanaged root files, Bashrc metadata, Micromamba SHA-256 and exact retained registry lines.','retained_reports':'Installer logs, legacy transaction evidence, diagnostics and owned settings are retained.','instruction':None if not remaining and preserved else 'Do not delete the root or shared cache. Review remaining_targets and the preservation findings before retrying science removal.'}

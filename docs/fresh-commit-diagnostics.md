@@ -1,5 +1,7 @@
 # Windows native commit diagnostics and interrupted finalization
 
+This document records historical 0.9.3 behavior. For the current menu and recovery process see [Diagnostics and recovery](package-recovery.md).
+
 The executor verifies the process exit code, one complete JSON object, the `success` value, the target prefix, the approved `LINK` and `UNLINK` identities, and the final installed package identities. A nonzero exit code fails verification even when the JSON reports `success=true`.
 
 Package post-link scripts can write to stdout before Micromamba's JSON object. For example, `spyder-base` moves `gui-64.exe` to `spyder.exe`, and `move` prints a message. The executor parses one complete JSON object at the end of the output and checks it with the shared StrictJson validator. It rejects multiple objects, trailing text and identity mismatches.

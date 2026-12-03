@@ -1,6 +1,6 @@
 # Scientific Reporting and Document Generation
 
-The Unreleased Science configuration for Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Windows 11 x86-64 has 45 direct conda-forge requests. ReportLab creates PDFs with tables, text, bookmarks and page furniture. pypdf extracts text and merges documents. Jinja2 renders HTML templates. Matplotlib exports vector PDF charts. Plotly can include its JavaScript and data in one HTML file.
+The default Science configuration for Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Windows 11 x86-64 has 45 direct conda-forge requests. ReportLab creates PDFs with tables, text, bookmarks and page furniture. pypdf extracts text and merges documents. Jinja2 renders HTML templates. Matplotlib exports vector PDF charts. Plotly can include its JavaScript and data in one HTML file.
 
 Fresh installations receive all three reporting requests. For a previously configured installation, run **1 — Install/update Scientific Python** and review the missing requests. Entering `y` appends them to the current configuration. The package transaction has a separate approval. Existing constraints, channels and optional selections remain authoritative. A transitive Jinja2 installation is still offered as a direct request. See [configuration](configuration.md).
 
@@ -54,11 +54,11 @@ Mark only trusted, program-generated chart markup as safe. Each standalone HTML 
 
 The [shared check](../shared/science_reporting.py) generates and reads back a multipage A4 report, repeats a 96-row table heading, verifies the title, Executive Summary, paragraphs, all six Nordic letters, headers and page numbers, and checks bookmark destinations. It compares the embedded Matplotlib image to the generated chart, verifies vector drawing operations in the standalone PDF, then merges and checks the documents with pypdf. The Jinja2 check parses the saved HTML and verifies the inline Plotly.js bundle, chart container and serialized measurement values. Browser interaction is **NOT TESTED** by this check.
 
-The script prints JSON with a status and versions for each format and exits nonzero on failure. Reports and the Matplotlib cache are removed on exit. Use `--checks pdf` or `--checks html` for a single format. Install/update also records `checks.reporting` in `science-runtime.json`. With customized requests, PDF needs ReportLab, pypdf and Matplotlib, and HTML needs Jinja2 and Plotly. A format with omitted requests is marked `SKIP` with the missing names. Import checks still cover each requested reporting package.
+The script prints JSON with a status and versions for each format and exits nonzero on failure. Reports and the Matplotlib cache are removed on exit. Use `--checks pdf` or `--checks html` for a single format. Use the shared probe for a functional check that goes beyond importing the packages. With customized requests, PDF needs ReportLab, pypdf and Matplotlib, and HTML needs Jinja2 and Plotly. A format with omitted requests is marked `SKIP` with the missing names. Import checks still cover each requested reporting package.
 
-## Unreleased verification results
+## Historical reporting verification results
 
-The preparation run used Micromamba 2.10.0 and conda-forge on 26–27 November 2026. The two installer version fields still identify the v0.9.2 base. The next release version is unassigned.
+The preparation run used Micromamba 2.10.0 and conda-forge on 26–27 November 2026. This historical run used installer version fields from the v0.9.2 base.
 
 | Configuration or check | Result | Observed scope |
 |---|---|---|
@@ -117,30 +117,29 @@ The 18 same-version build replacements were `fonttools`, `gflags`, `glib`, `glib
 
 </details>
 
-## Maintainer acceptance
+## First-install package coverage
 
-### Niobium
+ReportLab, pypdf and Jinja2 became direct requests in commit `4d4c42e`. The conversion from the old 42-request set to 45 requests selected five additional archives because Jinja2 was already a dependency. That is consistent with the earlier Iridium observation of a first install lacking ReportLab and pypdf and a later update adding five packages. The installed revision and accepted active requests from the first Iridium run are unavailable, so its specific cause is unconfirmed.
 
-1. Close Science applications and kernels. In a desktop terminal, open the checkout and start the staged installer as the normal user.
+## Reporting acceptance
 
-   ```bash
-   cd ~/projects/scientific-python-env
-   bash linux/00-menu.sh
-   ```
+Use the selected disposable Science prefix from the [native acceptance checklist](release-checklist.md#native-acceptance-checklist). Check that all three reporting requests are usable after the first successful install.
 
-2. Choose **1 — Install/update Scientific Python** and then **3 — Existing**. Confirm that the executable is `~/.local/bin/micromamba` and the root is `~/.local/share/mamba`. Review the three missing requests and approve them. Keep the existing CUDA PyTorch choice.
-3. Review the package plan with `full` and approve the intended transaction. Let all nine installer steps finish. Check for `Installation status: SUCCESS` and inspect the runtime and diagnostics results. Start the managed Spyder launcher, open its first IPython console and verify the existing CUDA selection. Run the standalone check from the same checkout.
+### Ubuntu
 
-   ```bash
-   ~/.local/share/mamba/envs/science/bin/python -IB -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 14)'
-   ~/.local/share/mamba/envs/science/bin/python -IB shared/science_reporting.py
-   ```
+From the extracted installer folder, substitute the selected prefix and run:
 
-4. Record the installer result, package versions, both reporting PASS results and relevant regression results. Resolve any failure and repeat the affected checks. Successful functional acceptance and explicit maintainer authorization are required before committing and pushing to `main`.
+```bash
+prefix=/path/to/envs/science
+"$prefix/bin/python" -IB -c 'import sys, reportlab, pypdf, jinja2; print(sys.version); assert sys.version_info[:2] == (3, 14)'
+"$prefix/bin/python" -IB shared/science_reporting.py
+```
+
+Record the package versions and both PDF and HTML results.
 
 ### Physical Windows 11
 
-1. After the authorized push, use the verified GitHub `main` revision. Keep `windows/` and `shared/` together. Start `windows\00-START-HERE.cmd` and select **1 — Install/update Scientific Python**. Complete the installer and its approvals in the selected Home or Safe layout.
+1. Use the verified build under test. Complete the installer and its approvals in the selected disposable Home or Safe layout.
 2. In Windows PowerShell 5.1, from the repository root, use the exact Science prefix shown by the installer. For Home the following commands select it. For Safe, replace the first assignment with the displayed `envs\science` path.
 
    ```powershell
@@ -154,5 +153,4 @@ The 18 same-version build replacements were `fonttools`, `gflags`, `glib`, `glib
    if ($LASTEXITCODE) { throw 'Reporting content check failed' }
    ```
 
-3. Confirm both PDF and HTML results, run menu **D** and inspect `runtime.json`. Verify the managed Spyder launcher and first console, Qt6/OpenCV, FFmpeg/FFV1, OpenCL and the selected packages. Capture the OS, PowerShell and Python versions, exact source revision and results. From the source checkout, `tests\verify_windows_powershell51.ps1` runs the native PowerShell fixture regressions. The [Windows regression guide](testing.md#windows-11-native-acceptance-pending) describes the existing platform checks.
-4. Record physical acceptance before finalizing release notes or authorizing a tag and GitHub Release. Correct any failure and repeat affected checks. The [release checklist](release-checklist.md) describes the authorization and artifact verification steps.
+3. Record the PDF and HTML results, Windows and PowerShell versions, exact source revision and selected prefix. Run **Diagnostics** and confirm the managed Spyder launcher and its first console as part of the [native acceptance checklist](release-checklist.md#native-acceptance-checklist).

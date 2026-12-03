@@ -25,6 +25,18 @@ function Get-ScienceRootSnapshot {
     return ,$result
 }
 
+function Remove-ScienceOwnedTree {
+    param([string]$Root, [string]$LastFile)
+    Initialize-ScienceRootNative
+    $snapshot = Get-ScienceRootSnapshot $Root
+    $paths = @($snapshot.Keys | Where-Object { $_ -ine $Root -and $_ -ine $LastFile } |
+        Sort-Object -Property Length -Descending)
+    if ($LastFile -and $snapshot.ContainsKey($LastFile)) { $paths += $LastFile }
+    foreach ($path in ($paths + $Root)) {
+        [ScienceRootNative]::Remove($path, $snapshot[$path], $snapshot)
+    }
+}
+
 function Assert-ScienceRootProcesses {
     param([string]$Root,[string]$Executable)
     if($env:CONDA_PREFIX -and (Test-PathWithin $env:CONDA_PREFIX $Root)){throw 'Deactivate the selected environment in the calling console first.'}

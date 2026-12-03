@@ -1,5 +1,4 @@
 """Opt-in config upgrade and coverage regressions; all writes use RAM fixtures."""
-import contextlib
 import importlib.util
 import io
 import json
@@ -199,27 +198,39 @@ class ReleaseUpgradeTests(unittest.TestCase):
         self.assertEqual(coverage['release_not_installed'], [])
         self.assertNotIn('jinja2', coverage['verified_imports'])
 
-    def test_approved_requests_reach_native_preflight_and_preserve_other_environment(self):
+    def test_first_native_install_uses_every_approved_default(self):
         additions = CASES[1]['missing'] + ['reportlab', 'pypdf', 'jinja2']
-        self.save(self.value({'remove': additions}));config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:'yes',lambda _:None)
-        manager=load('upgrade_native_manager',ROOT/'linux/science-manager.py')
-        effective=dict(config.read_json(ROOT/'linux/science-installer-release.json'),**config.read_json(self.path))
-        root=self.work/'native-root';other=root/'envs/research-extras/KEEP';other.parent.mkdir(parents=True);other.write_text('unchanged')
-        captured=[]
-        class Captured(Exception):pass
-        def runner(argv,**kwargs):captured.extend(argv);raise Captured()
-        with contextlib.ExitStack() as stack:
-            for name,value in [('guard_root',root),('guard_science',None),('read_state',{'managed_by':'test'}),('using_science',False),('locked',contextlib.nullcontext())]:
-                stack.enter_context(patch.object(manager,name,return_value=value))
-            with self.assertRaises(Captured):manager.sync(root,effective,runner=runner,mm=self.work/'unused-mm')
-        for name in additions:self.assertIn(name,captured)
-        self.assertIn('--dry-run',captured);self.assertEqual(other.read_text(),'unchanged')
-        def unsatisfiable(argv,**kwargs):return subprocess.CompletedProcess(argv,1,json.dumps({'success':False,'solver_problems':['fixture incompatibility']}),'fixture incompatibility')
-        before=self.path.read_bytes()
-        with contextlib.ExitStack() as stack:
-            for name,value in [('guard_root',root),('guard_science',None),('read_state',{'managed_by':'test'}),('using_science',False),('locked',contextlib.nullcontext())]:
-                stack.enter_context(patch.object(manager,name,return_value=value))
-            with self.assertRaises(manager.InstallError):manager.sync(root,effective,runner=unsatisfiable,mm=self.work/'unused-mm')
-        self.assertEqual(self.path.read_bytes(),before);self.assertEqual(other.read_text(),'unchanged')
+        self.save(self.value({'remove': additions}))
+        config.offer_release_packages(ROOT / 'linux', self.path, True, lambda _: 'yes', lambda _: None)
+        manager = load('upgrade_native_manager', ROOT / 'linux/science-manager.py')
+        active = config.read_json(self.path)
+        effective = dict(config.read_json(ROOT / 'linux/science-installer-release.json'), **active)
+        root = self.work / 'native-root'
+        other = root / 'envs/research-extras/KEEP'
+        other.parent.mkdir(parents=True)
+        other.write_text('unchanged')
+        meta = root / 'envs/science/conda-meta'
+        fixture = json.loads((ROOT / 'shared/fixtures/approved-linux-records.json').read_text())
+        invoked = []
+
+        def execute(argv, env, lock_fd):
+            invoked.append(argv)
+            self.assertEqual(argv[1], 'install')
+            self.assertTrue(set(active['ScientificPackages']).issubset(argv))
+            self.assertNotIn('--dry-run', argv)
+            self.assertNotIn('-y', argv)
+            self.assertEqual(env['CONDA_PKGS_DIRS'], str(root / 'pkgs'))
+            for row in fixture:
+                file = '{name}-{version}-{build}.json'.format(**row)
+                (meta / file).write_text(json.dumps(row), encoding='utf-8')
+            return 0
+
+        self.assertTrue(manager.sync(root, effective, home=self.work, mm=self.work / 'unused-mm',
+                                     existing=True, execute=execute))
+        self.assertEqual(len(invoked), 1)
+        installed = manager.records(meta.parent).values()
+        self.assertEqual(report.coverage(active, config.defaults(ROOT / 'linux'), installed)['status'], 'PASS')
+        self.assertEqual(config.read_json(self.path), active)
+        self.assertEqual(other.read_text(), 'unchanged')
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -1,4 +1,4 @@
-"""Scientific Python V12 checks; no camera or GUI is opened by default.
+"""Scientific Python runtime and Validation checks on Windows.
 
 Use runpy.run_path(..., run_name='__main__') in a Spyder kernel to check that
 kernel's actual executable search path. Output contains no absolute paths.
@@ -35,6 +35,8 @@ _aliases = {'sklearn':'scikit-learn','skimage':'scikit-image','cv2':'opencv','PI
 _aliases.update({module: package for package, module in _package_report.RELEASE_IMPORTS.items()})
 IMPORTS = [m for m in IMPORTS if _aliases.get(m,m) in _names]
 IMPORTS += [m for p,m in _package_report.RELEASE_IMPORTS.items() if p in _names]
+QUICK_IMPORTS = {'numpy', 'scipy', 'pandas', 'matplotlib', 'cv2', 'IPython', 'ipykernel',
+                 'spyder', 'spyder_kernels', 'reportlab', 'pypdf', 'jinja2'}
 
 
 
@@ -56,9 +58,10 @@ def package_selection(prefix,imports=(),records=None):
     return _package_report.coverage(_user,_DEFAULTS,package_records(prefix) if records is None else records,imports)
 
 
-def checks(prefix=None, gui=False):
+def checks(prefix=None, gui=False, quick=False):
     prefix = Path(prefix or sys.prefix).resolve()
-    result = {'schema': 12, 'checks': {}, 'versions': {}, 'tools': {}, 'optional': {}}
+    result = {'schema': 12, 'scope': 'quick' if quick else 'validation',
+              'checks': {}, 'versions': {}, 'tools': {}, 'optional': {}}
     def check(name, fn):
         try:
             value = fn()
@@ -72,22 +75,25 @@ def checks(prefix=None, gui=False):
     check('interpreter_prefix', lambda: Path(sys.prefix).resolve() == prefix)
     check('python_release_gil', lambda: sys.version_info[:2] == tuple(map(int,RELEASE['Python'].split('.'))) and not bool(__import__('sysconfig').get_config_var('Py_GIL_DISABLED')))
     imports=[]
-    for name in IMPORTS:
+    for name in (name for name in IMPORTS if not quick or name in QUICK_IMPORTS):
         check('import_' + name, lambda name=name: importlib.import_module(name))
         imports.append({'package':_aliases.get(name,name).lower(),'module':name,'status':result['checks']['import_'+name]['status']})
     for name in ['spyder','spyder-kernels','ipykernel','numpy','numba','opencv','shapely','ExifRead','imageio-ffmpeg']:
         try: result['versions'][name] = md.version(name if name != 'opencv' else 'opencv-python')
         except md.PackageNotFoundError: pass
-    check('spyder_version', lambda: md.version('spyder') == RELEASE['Spyder'])
-    result['checks']['reporting'] = _package_report.reporting_probe(_names)
-    records=package_records(prefix)
+    check('spyder_version', lambda: Version(RELEASE['Spyder']) <= Version(md.version('spyder')) < Version('7'))
+    records = package_records(prefix)
+    meta = prefix / 'conda-meta'
+    names = {record.get('name') for record in records}
+    check('package_database', lambda: (meta / 'history').is_file() and bool(records) and None not in names
+          and len(names) == len(records) == sum(1 for _ in meta.glob('*.json')))
     torch_requests = _package_report.PYTORCH_REQUESTS & _names
     if torch_requests:
         backend = _package_report.pytorch_backend(_user['ScientificPackages'])
         torch_report = check('pytorch_backend', lambda: _package_report.pytorch_probe(torch_requests, backend))
         if torch_report is not None:
             result['optional']['pytorch'] = torch_report
-        if backend == 'cuda':
+        if backend == 'cuda' and not quick and torch_report is not None:
             capability = torch_report.get('compute_capability') if torch_report else None
             compiled = check('cuda_development', lambda: _package_report.cuda_compiler_probe(prefix, capability))
             if compiled is not None:
@@ -100,22 +106,27 @@ def checks(prefix=None, gui=False):
         return any(r.get('name') == name and (version is None or re.fullmatch(version,r.get('version',''))) and
                    (build is None or re.search(build,r.get('build',''))) for r in records)
     check('arrow_cpu_variant', lambda: record_ok('apache-arrow-proc', build=r'^cpu$'))
-    import cv2
-    check('opencv_qt6_variant', lambda: record_ok('opencv', None, r'^qt6') and Version(RELEASE['OpenCV']) <= Version(cv2.__version__) < Version(RELEASE['OpenCVMaxExclusive']))
+    cv2 = check('opencv_import', lambda: importlib.import_module('cv2'))
+    check('opencv_qt6_variant', lambda: record_ok('opencv', None, r'^qt6') and
+          Version(RELEASE['OpenCV']) <= Version(cv2.__version__) < Version(RELEASE['OpenCVMaxExclusive']))
     check('ffmpeg_gpl_variant', lambda: record_ok('ffmpeg',None,r'^gpl') and any(r.get('name')=='ffmpeg' and Version(RELEASE['FFmpeg'])<=Version(r['version'])<Version(RELEASE['FFmpegMaxExclusive']) for r in records))
-    import cv2
-    info=cv2.getBuildInformation()
-    check('opencv_highgui_qt6', lambda: bool(re.search(r'GUI:\s+QT6',info)))
-    check('opencv_ffmpeg_videoio', lambda: bool(re.search(r'FFMPEG:\s+YES',info)))
+    info = check('opencv_build_information', lambda: cv2.getBuildInformation()) or ''
+    check('opencv_highgui_qt6', lambda: bool(re.search(r'GUI:\s+QT6', info)))
+    check('opencv_ffmpeg_videoio', lambda: bool(re.search(r'FFMPEG:\s+YES', info)))
     check('opencv_directshow_backend', lambda: cv2.CAP_DSHOW in cv2.videoio_registry.getBackends())
     tools={n:prefix/'Library'/'bin'/(n+'.exe') for n in ['ffmpeg','ffprobe']}
     for name,exe in tools.items():
         check(name+'_present',lambda exe=exe: exe.is_file())
         check(name+'_search_identity',lambda name=name,exe=exe: bool(shutil.which(name)) and Path(shutil.which(name)).resolve() == exe.resolve())
         check(name+'_version',lambda exe=exe: Version(RELEASE['FFmpeg']) <= Version(re.search(r'version\s+(\d+\.\d+(?:\.\d+)?)',run([exe,'-version'])).group(1)) < Version(RELEASE['FFmpegMaxExclusive']))
-        if exe.is_file():
+        if not quick and exe.is_file():
             with exe.open('rb') as f:
                 result['tools'][name]={'sha256':hashlib.file_digest(f,'sha256').hexdigest(),'expected_prefix_search':result['checks'][name+'_search_identity']['status']}
+    if quick:
+        result['success'] = all(check['status'] == 'PASS' for check in result['checks'].values())
+        return result
+
+    result['checks']['reporting'] = _package_report.reporting_probe(_names)
     ff=tools['ffmpeg']; probe=tools['ffprobe']
     def capabilities():
         for flag,features in [('-devices',['dshow','lavfi']),('-encoders',['ffv1','libx264']),
@@ -167,8 +178,11 @@ if __name__=='__main__':
     parser.add_argument('--prefix')
     parser.add_argument('--output')
     parser.add_argument('--gui',action='store_true')
+    parser.add_argument('--quick', action='store_true', help='Run installation smoke checks without media or compiler validation.')
     args=parser.parse_args()
-    try: result=checks(args.prefix,args.gui)
+    if args.quick and args.gui:
+        parser.error('--gui requires the full Validation run.')
+    try: result=checks(args.prefix,args.gui,args.quick)
     except Exception as exc:
         result={'success':False,'error_type':type(exc).__name__,'package_selection':package_selection(Path(args.prefix or sys.prefix))}
     payload=json.dumps(result,ensure_ascii=True,indent=2)

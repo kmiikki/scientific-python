@@ -1,4 +1,4 @@
-# Own the optional CEP 46 solver separately from the Science prefix.
+﻿# Own the optional CEP 46 solver separately from the Science prefix.
 $script:ScienceCudaToolRequests=@('conda=26.10.0','nvidia-virtual-packages=0.3.0')
 
 function Get-ScienceCudaToolDirectory {
@@ -78,22 +78,14 @@ function Initialize-ScienceCudaTool {
         }
     }
     if((Get-ScienceCudaToolStatus $Layout).state -cne 'ready'){
-        $private=Join-Path $path 'bootstrap'
         $tool=Join-Path $path 'tool'
-        Remove-ScienceCudaToolTree $private
         Remove-ScienceCudaToolTree $tool
-        $home=Join-Path $private 'home'
-        [void][IO.Directory]::CreateDirectory($home)
-        try {
-            $environment=@{MAMBA_ROOT_PREFIX=(Join-Path $private 'root');CONDA_PKGS_DIRS=(Join-Path $private 'pkgs')
-                HOME=$home;USERPROFILE=$home;LOCALAPPDATA=$home;APPDATA=$home;TEMP=$private;TMP=$private;CONDA_REGISTER_ENVS='false'}
-            $arguments=@('create','--no-rc','-p',$tool,'--override-channels','-c','conda-forge',
-                '--strict-channel-priority','--no-pyc','--json','-y')+$script:ScienceCudaToolRequests
-            $result=Invoke-ScienceNative $Layout.Micromamba $arguments $environment -TimeoutSeconds 1800
-            if($result.ExitCode -ne 0 -or (ConvertFrom-ScienceTransactionJson $result.Stdout).success -ne $true){
-                throw 'Could not provision the isolated CUDA fallback.'
-            }
-        }finally{Remove-ScienceCudaToolTree $private}
+        $environment=Get-ScienceMambaEnvironment $Layout
+        $environment.CONDA_REGISTER_ENVS='false'
+        $arguments=@('create','--no-rc','-r',$Layout.Root,'-p',$tool,'--override-channels','-c','conda-forge',
+            '--strict-channel-priority','--no-pyc','-y')+$script:ScienceCudaToolRequests
+        $result=Invoke-ScienceNative $Layout.Micromamba $arguments $environment -Console
+        if($result.ExitCode -ne 0){throw 'Could not provision the isolated CUDA fallback.'}
     }
     if((Get-ScienceCudaToolStatus $Layout).state -cne 'ready'){throw 'CUDA fallback tool package identities could not be verified.'}
     $work=Join-Path $path 'work'
@@ -102,7 +94,7 @@ function Initialize-ScienceCudaTool {
     return $path
 }
 function Invoke-ScienceCudaBridge {
-    param($Layout,$Fallback,[hashtable]$Request)
+    param($Layout,$Fallback,[hashtable]$Request,[switch]$Console)
     $path=Get-ScienceOwnedCudaToolDirectory $Layout
     if(-not $path -or $path -cne $Fallback.Tool -or (Get-ScienceCudaToolStatus $Layout).state -cne 'ready'){
         throw 'CUDA fallback identity changed during the operation.'
@@ -113,15 +105,11 @@ function Invoke-ScienceCudaBridge {
     $Request.prefix=$Layout.Science
     $Request.driver=$Fallback.Settings.Driver
     $Request.architecture=$Fallback.Settings.Architecture
-    if(-not $Request.cache){$Request.cache=Join-Path $work 'pkgs'}
+    $Request.cache=$Layout.Pkgs
     $file=Join-Path $work 'request.json'
     Write-ScienceTransactionJson $file $Request
     $python=Join-Path $path 'tool/python.exe'
     $bridge=Join-Path (Get-ScienceSharedDirectory) 'science_conda_bridge.py'
     $envMap=@{Path=((Join-Path $path 'tool/Library/bin')+';'+$env:Path);TEMP=$work;TMP=$work;PYTHONIOENCODING='utf-8'}
-    $result=Invoke-ScienceNative $python @('-I',$bridge,$file) $envMap -TimeoutSeconds 2450
-    if($result.ExitCode -eq 0 -and (ConvertFrom-ScienceTransactionJson $result.Stdout).success -eq $false){
-        $result.ExitCode=1
-    }
-    return $result
+    return Invoke-ScienceNative $python @('-I',$bridge,$file) $envMap -Console:$Console
 }

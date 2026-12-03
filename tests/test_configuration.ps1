@@ -273,7 +273,7 @@ try {
             Assert-True ($specs.Count -eq 45)
         }finally{$env:LOCALAPPDATA=$previousLocal}
     }
-    Test-Case 'v0.9.3-release-preserves-saved-requests-and-layout-lineage' {
+    Test-Case 'v0.9.4-release-preserves-saved-requests-and-layout-lineage' {
         $previousLocal=$env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA=Join-Path $work 'camera-release'
@@ -284,7 +284,7 @@ try {
             $before=Hash-File $path
             $release=Get-ScienceEffectiveRelease
             $ubuntu=Get-Content -LiteralPath (Join-Path $root 'linux/science-installer-release.json') -Raw | ConvertFrom-Json
-            Assert-True ($release.InstallerVersion -ceq '0.9.3' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
+            Assert-True ($release.InstallerVersion -ceq '0.9.4' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
             Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 2)
             Assert-True ($release.ScientificPackages -ccontains 'pytorch=*=cpu*')
             Assert-True ((Hash-File $path) -eq $before)

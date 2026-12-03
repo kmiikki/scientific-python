@@ -1,6 +1,5 @@
 """Own the optional CUDA solver and keep its work separate from Science."""
 import json
-import os
 from pathlib import Path
 
 
@@ -76,14 +75,15 @@ class Solver:
                            if not key.startswith(('CONDA_', 'MAMBA_'))}
             private_env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / 'config'),
                                XDG_CACHE_HOME=str(home / 'cache'), XDG_DATA_HOME=str(home / 'data'),
-                               MAMBA_ROOT_PREFIX=str(private / 'root'), CONDA_PKGS_DIRS=str(private / 'pkgs'),
+                               MAMBA_ROOT_PREFIX=str(root), CONDA_PKGS_DIRS=env['CONDA_PKGS_DIRS'],
                                CONDA_REGISTER_ENVS='false')
             try:
                 command = [mm, 'create', '--no-rc', '-p', path / 'tool', '--override-channels', '-c', 'conda-forge',
                            '--strict-channel-priority', '--no-pyc', '--json', '-y', *bridge.TOOL_REQUESTS]
                 result = runner(command, env=private_env)
                 if result.returncode or json.loads(result.stdout).get('success') is not True:
-                    raise safety.SafetyError('Could not provision the isolated CUDA fallback.')
+                    raise safety.SafetyError('Could not provision the isolated CUDA fallback: ' +
+                                             (result.stderr or result.stdout).strip())
             finally:
                 safety.remove_tree(safety.tree_plan(private))
         if status(root, safety, bridge.TOOL_REQUESTS)['state'] != 'ready':
@@ -101,20 +101,14 @@ class Solver:
         self.write_json = write_json
         self.env = env
 
-    def run(self, prefix, channels, *, args=(), update=False, freeze=False,
-            offline=False, commit=False, records=None, file=None, cache=None):
-        request = {'prefix': str(prefix), 'channels': list(channels), 'specs': list(args),
-                   'work': str(self.work), 'cache': str(cache or self.work / 'pkgs'),
+    def command(self, prefix, channels, specs, *, freeze=False, repair=False, dry_run=False):
+        request = {'prefix': str(prefix), 'channels': list(channels), 'specs': list(specs),
+                   'work': str(self.work), 'cache': self.env['CONDA_PKGS_DIRS'],
                    'driver': self.settings['driver'], 'architecture': self.settings['architecture'],
-                   'update': update, 'freeze': freeze, 'offline': offline, 'commit': commit}
-        if records is not None:
-            request['locked'] = records
-        if file is not None:
-            request['file'] = str(file)
+                   'existing': prefix.exists(), 'dry_run': dry_run, 'freeze': freeze, 'repair': repair}
         self.write_json(self.request_file, request)
-        result = self.runner([self.python, '-I', Path(self.bridge.__file__), self.request_file], env=self.env)
-        if result.returncode == 0:
-            plan = json.loads(result.stdout)
-            if plan['success'] is False:
-                return type(result)(result.args, 1, result.stdout, result.stderr)
-        return result
+        return [self.python, '-I', Path(self.bridge.__file__), self.request_file]
+
+    def probe(self, prefix, channels, specs, *, freeze=False, repair=False):
+        return self.runner(self.command(prefix, channels, specs, freeze=freeze, repair=repair, dry_run=True),
+                           env=self.env)

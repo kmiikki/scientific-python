@@ -25,14 +25,17 @@ $paths=[ordered]@{
     deactivate=Join-Path $EnvPath 'etc\conda\deactivate.d\khronos-opencl-icd-loader_deactivate.bat'
 }
 if ($records.Count -eq 0) {
-    if (@($paths.Values | Where-Object { Test-Path -LiteralPath $_ }).Count) { throw 'Orphan OpenCL hooks without a package record; no files changed.' }
+    if (@($paths.Values | Where-Object { Test-Path -LiteralPath $_ }).Count) { Write-Warning 'OpenCL hook files remain without a package record. Review them before a manual cleanup.' }
     Write-Host 'OpenCL patch: not applicable (loader is absent).'
     return
 }
 if ($records.Count -ne 1) { throw 'Ambiguous OpenCL package records; no files changed.' }
 $record=Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json
 foreach ($key in @('name','version','build')) {
-    if ($record.$key -cne $approved.package.$key) { throw 'Unreviewed OpenCL package build; no files changed. Inspect upstream before qualifying it.' }
+    if ($record.$key -cne $approved.package.$key) {
+        Write-Warning ('OpenCL patch unavailable for {0} {1}. Package files were preserved.' -f $record.version,$record.build)
+        return
+    }
 }
 $vendor=Split-Path $paths.helper -Parent
 $paths.worker=Join-Path $vendor 'science-opencl-worker.ps1'

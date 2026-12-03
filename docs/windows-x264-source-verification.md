@@ -1,5 +1,7 @@
 # Windows recovery: x264 source verification
 
+This document records historical 0.9.3 behavior. See the [current recovery guide](package-recovery.md).
+
 Micromamba 2.10.0 returns exactly one candidate for the x264 MatchSpec `x264==1!164.3095=pl5321h71a6e3e_3`. Its JSON has a literal `!` in `version` and `fn`, and an escaped `%21` in the download URL. A single query and a 75-request batch both return the same record. The previously installed record has a local explicit-transaction URL.
 
 The old recovery code accepted the candidate identity and filename but then required the raw URL to equal the trusted origin, subdirectory and unescaped filename joined as text. The new check still requires the exact trusted HTTPS origin, channel and subdirectory. It permits encoding in the final filename segment only, and requires that decoding it once yields the exact verified filename. The SHA-256, name, version, build, subdirectory and uniqueness conditions remain mandatory. Query strings, fragments, user information, different origins, path traversal and double-encoded filenames are rejected.

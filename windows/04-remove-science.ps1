@@ -18,86 +18,69 @@ if (-not (Test-Path -LiteralPath $common -PathType Leaf)) {
 . (Join-Path $PSScriptRoot 'science-release.ps1')
 . (Join-Path $PSScriptRoot 'science-update.ps1')
 
-function Stop-Removal {
-    param([string]$Message)
+. (Join-Path $PSScriptRoot 'science-root-removal.ps1')
 
-    Write-Host ''
-    Write-Host "ERROR: $Message" -ForegroundColor Red
-    exit 1
+function Remove-SciencePrefixRegistration {
+    param([string]$Prefix, [string]$RegistryHome = $HOME)
+    $registry = Join-Path $RegistryHome '.conda/environments.txt'
+    if (-not (Test-Path -LiteralPath $registry)) { return }
+    Assert-ScienceRegularPath $registry
+    if ([IO.FileInfo]::new($registry).Length -gt 256KB) {
+        throw 'The Conda environment registry exceeds its inspection limit.'
+    }
+    $bytes = [IO.File]::ReadAllBytes($registry)
+    $encoding = [Text.UTF8Encoding]::new($false, $true)
+    $text = $encoding.GetString($bytes)
+    $bom = if ($text.StartsWith([string][char]0xfeff)) { [string][char]0xfeff } else { '' }
+    $text = $text.Substring($bom.Length)
+    $retained = ($text -split '(?<=\n)' | Where-Object { $_.TrimEnd("`r", "`n") -ine $Prefix }) -join ''
+    if ($retained -cne $text) {
+        Set-ScienceConfigBytes $registry ($encoding.GetBytes($bom + $retained)) -ExpectedBytes $bytes
+    }
 }
 
 try {
     $layout = Resolve-ExistingScienceLayout -Mode $Mode -Interactive
-}
-catch {
-    Stop-Removal $_.Exception.Message
-}
-
-Write-Host ''
-Write-Host 'Remove the science environment'
-Write-Host '=============================='
-Write-Host ''
-
-if (-not $layout) {
-    Write-Host 'The science environment was not found in either supported layout.'
-    exit 0
-}
-
-Write-Host "Mode       : $($layout.Mode)"
-Write-Host "Root       : $($layout.Root)"
-Write-Host "micromamba : $($layout.Micromamba)"
-
-try {
-    Assert-ScienceTransactionPath $layout.Science
-    Assert-ScienceTransactionPath $layout.Micromamba
-    $state=Get-SciencePreparedInstallationState $layout
-    Assert-ScienceOwnedPrefix $layout $state
-    Assert-ScienceRegularPath $layout.Micromamba
-    if((Get-ScienceFileSha256 $layout.Micromamba) -cne $ScienceRelease.MicromambaSha256){
-        throw 'The selected Micromamba executable does not match the release checksum.'
+    if (-not $layout) {
+        Write-Host 'No Science environment was found in the selected layout.'
+        exit 0
     }
+
+    Assert-ScienceTransactionPath $layout.Science
+    $state = Get-SciencePreparedInstallationState $layout
+    Assert-ScienceOwnedPrefix $layout $state
     Assert-ScienceNotInUse $layout
-    if(-not (Test-ScienceInteractiveConfiguration)){throw 'Science removal requires an interactive console.'}
-    Show-OtherInstallationSummary
+    if (-not (Test-ScienceInteractiveConfiguration)) { throw 'Science removal requires an interactive console.' }
+
     Write-Host "Selected environment: $($layout.Science)"
-    if((Read-Host 'Remove Science, its shortcuts and its optional CUDA fallback? [y/N]').Trim() -notmatch '^(?i:y|yes|j|ja)$'){
+    if ((Read-Host 'Remove Science, its shortcuts and its optional CUDA fallback? [y/N]').Trim() -notmatch '^(?i:y|yes|j|ja)$') {
         Write-Host 'Science removal cancelled.'
         exit 0
     }
 
-    $lockPath=Join-Path $layout.Root '.science-update.lock'
+    $lockPath = Join-Path $layout.Root '.science-update.lock'
     Assert-ScienceTransactionPath $lockPath
-    $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lease = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        $state=Get-SciencePreparedInstallationState $layout
+        $state = Get-SciencePreparedInstallationState $layout
         Assert-ScienceOwnedPrefix $layout $state
         Assert-ScienceNotInUse $layout
-        Assert-ScienceRegularPath $layout.Micromamba
-        if((Get-ScienceFileSha256 $layout.Micromamba) -cne $ScienceRelease.MicromambaSha256){
-            throw 'Micromamba changed during removal review.'
-        }
-        $null=Get-ScienceOwnedCudaToolDirectory $layout
-        $env:MAMBA_ROOT_PREFIX=$layout.Root
-        $env:CONDA_PKGS_DIRS=$layout.Pkgs
-        $env:MAMBA_EXE=$layout.Micromamba
-        & $layout.Micromamba env remove --no-rc -r $layout.Root -p $layout.Science -y
-        if($LASTEXITCODE -ne 0 -or [IO.Directory]::Exists($layout.Science)){
-            throw "Micromamba did not remove the Science prefix (exit $LASTEXITCODE)."
-        }
+        $null = Get-ScienceOwnedCudaToolDirectory $layout
+        Remove-ScienceOwnedTree $layout.Science -LastFile (Join-Path $layout.Science '.science-environment-owner')
+
+        try { Remove-SciencePrefixRegistration $layout.Science }
+        catch { Write-Warning ('Science was removed. Its Conda registration needs review. ' + $_.Exception.Message) }
         Remove-ScienceCudaTool $layout
         Remove-ScientificPythonSpyderLauncher -Layout $layout
-        $state.PSObject.Properties.Remove('science_owner_id')
-        $state|Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'removed' -Force
-        $state|Add-Member -NotePropertyName science_removed_utc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+        foreach ($field in @('science_owner_id','native_operation')) { $state.PSObject.Properties.Remove($field) }
+        $state | Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'removed' -Force
+        $state | Add-Member -NotePropertyName science_removed_utc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
         Write-ScienceTransactionJson $layout.State $state
-    } finally {
-        $lock.Dispose()
-    }
-} catch {
-    Stop-Removal $_.Exception.Message
-}
+    } finally { $lease.Dispose() }
 
-Write-Host ''
-Write-Host 'The science environment was removed.' -ForegroundColor Green
-Write-Host 'Micromamba and other detected Python/Conda/Mamba installations were not removed.'
-exit 0
+    Write-Host 'The Science environment was removed.' -ForegroundColor Green
+    exit 0
+} catch {
+    Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red
+    exit 1
+}

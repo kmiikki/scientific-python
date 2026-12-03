@@ -32,7 +32,7 @@ if mode=='manager':
     assert pathlib.Path(manager.science_integrity.__file__)==support/'science_integrity.py'
     assert pathlib.Path(manager.science_config.__file__)==support/'science_config.py'
     assert manager.release()['Python']=='3.14'
-    for obj in [manager.safety,manager.tx,manager.processes,manager.desktop_tools,manager.lifecycle]:
+    for obj in [manager.safety,manager.cuda_solver,manager.processes,manager.desktop_tools,manager.lifecycle]:
         assert pathlib.Path(obj.__file__).parent==support
 elif mode=='runtime':
     runtime=load('runtime_from_kernel','science-runtime-check.py')

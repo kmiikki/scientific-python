@@ -101,7 +101,7 @@ try {
     Set-Replies @('4','5','M','6','Q')
     $messages=@(& $menuScript 6>&1 | ForEach-Object {$_.ToString()})
     Check ($LASTEXITCODE -eq 0) 'The main menu did not return normally.'
-    $header='Scientific Python 0.9.3 (Windows 11)'
+    $header='Scientific Python 0.9.4 (Windows 11)'
     Check (($messages[0..3] -join '|') -ceq (@($header,('=' * $header.Length),'','Current status') -join '|')) 'Version, separator or blank line in the main menu was incorrect.'
     foreach($line in '  5  Remove Science environment',
         '  M  Remove Micromamba installed by Scientific Python',
@@ -118,7 +118,7 @@ try {
     $header='Scientific Python 10.20.300 (Windows 11)'
     Check ($LASTEXITCODE -eq 0 -and
         ($messages[0..3] -join '|') -ceq (@($header,('=' * $header.Length),'','Current status') -join '|')) 'The header did not adapt to a longer version.'
-    $ScienceRelease.InstallerVersion='0.9.3'
+    $ScienceRelease.InstallerVersion='0.9.4'
     $passed++;Write-Host 'PASS dynamic menu header'
 
     $headingCalls=@{'00-menu.ps1'=2;'01-prepare-windows.ps1'=1;'02-install-science.ps1'=2}
@@ -136,12 +136,15 @@ try {
             Check (($lines -join '|') -ceq ($heading+'|'+('=' * $heading.Length))) "$file printed an inconsistent heading."
         }
     }
-    $ScienceRelease.InstallerVersion='0.9.3'
+    $ScienceRelease.InstallerVersion='0.9.4'
     $passed++;Write-Host 'PASS matching headings on menu, preparation and install screens'
 
-    $download=(Get-EntryAst '02-install-science.ps1').EndBlock.Statements | Where-Object {
-        $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Clauses[0].Item1.Extent.Text -ceq '$needDownload'
-    }
+    $download=(Get-EntryAst '02-install-science.ps1').Find({
+        param($node)
+        $node -is [Management.Automation.Language.IfStatementAst] -and
+            $node.Clauses[0].Item1.Extent.Text -ceq '$needDownload' -and
+            $node.Extent.Text -match 'curl\.exe'
+    }, $true)
     Check ($null -ne $download) 'The installer download path could not be located.'
     $downloadScript=Write-TestScript 'download.ps1' $download.Extent.Text
     $null=Write-TestScript 'science-root-removal.ps1' '# Native loader is already mocked in this process.'
@@ -186,7 +189,7 @@ try {
     $exeScript=Write-TestScript 'remove-exe.ps1' $exeEntry.Extent.Text
     $prompt='Remove this Micromamba executable? [y/N]'
 
-    foreach($name in 'enter','no','approved-home','approved-safe','no-receipt','already-existed','replaced','shared','busy','permission-denied'){
+    foreach($name in 'enter','no','approved-home','approved-safe','no-receipt','already-existed','replaced','shared','same-root-sibling','same-root-unknown','busy','permission-denied'){
         $fixture.Case=$name
         $root=Join-Path $work $name
         $mode=if($name -eq 'approved-safe'){'Safe'}else{'Home'}
@@ -203,7 +206,12 @@ try {
         [IO.File]::WriteAllText($exe,'inert fixture executable')
         $layout=[pscustomobject]@{Root=$root;Bin=$bin;Mode=$mode;Micromamba=$exe;State=$statePath;Sid='test-user'}
         $fixture.Layout=$layout
-        $fixture.Inventory=[pscustomobject]@{Roots=@([pscustomobject]@{Root=$root;Layout=$layout});Problems=@();External=@()}
+        $envs=if($name -eq 'same-root-sibling'){@('diranalyser')}
+        $unknown=if($name -eq 'same-root-unknown'){@('unreadable')}
+        $fixture.Inventory=[pscustomobject]@{
+            Roots=@([pscustomobject]@{Root=$root;Layout=$layout;Environments=$envs;Unknown=$unknown})
+            Problems=@();External=@()
+        }
         $fixture.Shared=$name -eq 'shared'
         $fixture.Processes=if($name -eq 'busy'){@([pscustomobject]@{ProcessId=4242;ExecutablePath=$exe;CommandLine=''})}else{@()}
         [ScienceRootNative]::AllowedRemoval=$exe
@@ -225,9 +233,8 @@ try {
         $messages=$lines -join [Environment]::NewLine
         if($name -in 'enter','no','approved-home','approved-safe','replaced','permission-denied'){
             $expected=@('Micromamba executable:',$exe,'Micromamba directory:',$root,
-                'This Micromamba may also manage other Python environments.',
-                'All environments and package caches will be preserved.',$prompt)
-            Check (($lines[0..6] -join '|') -ceq ($expected -join '|')) "$name preview was incorrect. $messages"
+                'The package cache and directory will be preserved.',$prompt)
+            Check (($lines[0..5] -join '|') -ceq ($expected -join '|')) "$name preview was incorrect. $messages"
         }
         $approved=$name -like 'approved-*'
         if($name -in 'enter','no'){
@@ -239,6 +246,8 @@ try {
             $reason=switch($name){
                 'replaced'{'differs from the file recorded'}
                 'shared'{'Shared executable reference'}
+                'same-root-sibling'{'still contains environments .* diranalyser'}
+                'same-root-unknown'{'environment entries that could not be verified'}
                 'busy'{'process still references'}
                 'permission-denied'{'fixture access denied'}
                 default{'ownership .* could not be verified'}

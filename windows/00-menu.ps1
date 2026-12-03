@@ -259,7 +259,8 @@ while ($true) {
     Write-Host ''
     Write-Host '  U  USB Camera Test (optional)'
     Write-Host '  D  Diagnostics (redacted)'
-    Write-Host '  R  Preview package record repair'
+    Write-Host '  V  Validation (full runtime and payload checks)'
+    Write-Host '  R  Review recovery'
     Write-Host '  I  Info'
     Write-Host '  Q  Quit'
     Write-Host ''
@@ -299,7 +300,8 @@ while ($true) {
                 $null=Initialize-ScienceConfiguration -Root $layout.Root @configReview
                 $fresh=-not (Test-Path -LiteralPath $layout.Science)
                 $reviewPyTorch=$optional -or ($fresh -and $interactive)
-                if($reviewPyTorch -and -not (Select-ScienceOptionalPackages -Fresh:$fresh)){
+                $removePyTorch=$false
+                if($reviewPyTorch -and -not (Select-ScienceOptionalPackages -Fresh:$fresh -RemovePyTorch ([ref]$removePyTorch))){
                     Pause-Menu
                     continue
                 }
@@ -334,7 +336,8 @@ while ($true) {
 
             $installArg=if($optional){"$modeArg -SkipReleaseDefaultOffer"}else{$modeArg}
             if($reviewPyTorch){$installArg+=' -PyTorchSelectionReviewed'}
-            $rc = Invoke-Step '02-install-science.ps1' $installArg
+            if($removePyTorch){$installArg+=' -RemovePyTorch'}
+            $rc = Invoke-Step '02-install-science.ps1' $installArg -AllowedExitCode 20
             if ($rc -eq 0) {
                 Write-Host ''
                 Write-Host 'Installation finished.' -ForegroundColor Green
@@ -345,8 +348,14 @@ while ($true) {
             continue
         }
 
+        '^(?i:v|validation)$' {
+            [void](Invoke-Step '06-diagnostics.ps1' ("-Mode '$Mode' -Deep"))
+            Pause-Menu
+            continue
+        }
+
         '^(?i:r)$' {
-            [void](Invoke-Step '11-repair-package-records.ps1' ("-Mode '$Mode'"))
+            [void](Invoke-Step '11-repair-package-records.ps1' ("-Mode '$Mode' -Apply"))
             Pause-Menu
             continue
         }

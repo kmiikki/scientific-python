@@ -267,19 +267,25 @@ class TestCandidate(unittest.TestCase):
             row = dict(name=name, version=version, build=build, subdir='linux-64', sha256='a'*64, files=[])
             (self.meta/f'{name}-{version}-{build}.json').write_text(json.dumps(row))
         keep = self.root/'envs/analysis/notes'; keep.parent.mkdir(); keep.write_text('separate environment')
-        runner = Mock(return_value=subprocess.CompletedProcess([], 0, '{"success":true}', ''))
+        runner = Mock(side_effect=AssertionError('The normal no-op path does not need a dry run.'))
+        def native(_, env, fd):
+            with (self.meta / 'history').open('a') as history:
+                history.write('# already current\n')
+            return 0
+        execute = Mock(side_effect=native)
         with patch.object(m, 'release', return_value=config), patch.object(m, 'using_science', return_value=False), \
              contextlib.redirect_stdout(io.StringIO()):
             evidence = m.adoption_evidence(self.root, self.home, binary)
             m.write_migration_receipt(self.root, self.home, binary, evidence)
-            self.assertFalse(m.sync(self.root, config, runner=runner, existing=True, home=self.home, mm=binary))
+            self.assertFalse(m.sync(self.root, config, runner=runner, execute=execute, existing=True, home=self.home, mm=binary))
             self.assertEqual(m.ownership_json(self.receipt)['phase'], 'installed')
             self.assertTrue(m.owned_science(self.root))
-        argv = runner.call_args.args[0]
+        argv = execute.call_args.args[0]
         self.assertEqual(argv[1], 'update')
         self.assertEqual(argv[argv.index('-p') + 1], self.prefix)
-        self.assertIn('--dry-run', argv)
-        runner.assert_called_once()
+        self.assertNotIn('--dry-run', argv)
+        runner.assert_not_called()
+        execute.assert_called_once()
         self.assertEqual(keep.read_text(), 'separate environment')
 
     def test_saved_optional_config_preserved_for_other_root(self):
@@ -294,16 +300,6 @@ class TestCandidate(unittest.TestCase):
         m.science_config.review_new_root_configuration(ROOT/'linux', self.home/'new', [], reader, messages.append, path)
         self.assertEqual(m.science_config.read_json(path), m.science_config.defaults(ROOT/'linux'))
         self.assertEqual(next(self.home.glob('*pre-reset*')).read_bytes(), before)
-
-    def test_native_timeout_exit_and_bounded_output(self):
-        argv = [sys.executable, '-c', 'import sys; print("json"); print("warning",file=sys.stderr); sys.exit(17)']
-        result = installer.run_package_process(argv, timeout=10)
-        self.assertEqual((result.returncode, result.stdout.strip(), result.stderr.strip()), (17, 'json', 'warning'))
-        result = installer.run_package_process([sys.executable, '-c', 'print("x"*10000)'], capture_limit=32)
-        self.assertNotEqual(result.returncode, 0); self.assertEqual(result.stdout, '')
-        self.assertIn('Capture limit exceeded', result.stderr)
-        with self.assertRaises(subprocess.TimeoutExpired):
-            installer.run_package_process([sys.executable, '-c', 'import time; time.sleep(20)'], timeout=.2)
 
 
 if __name__ == '__main__':

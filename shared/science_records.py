@@ -47,6 +47,27 @@ def relative_name(name):
     return name
 
 
+def installed_noarch_paths(files, entries):
+    """Match archive-relative paths to Conda's installed inventory in memory."""
+    installed = set(files)
+    aliases = {}
+    for path in files:
+        module = re.fullmatch(r'(?:lib/python\d+\.\d+|Lib)/site-packages/(.+)', path)
+        script = re.fullmatch(r'(?:bin|Scripts)/(.+)', path)
+        if module:
+            aliases.setdefault('site-packages/' + module[1], []).append(path)
+        if script:
+            aliases.setdefault('python-scripts/' + script[1], []).append(path)
+    resolved = []
+    for entry in entries:
+        name = entry['_path']
+        candidates = [name] if name in installed else aliases.get(name, [])
+        if len(candidates) != 1:
+            raise ValueError('Conda archive path has no unique installed path')
+        resolved.append({**entry, '_path': candidates[0]})
+    return resolved
+
+
 def metadata(path, subdirs):
     record = read_object(path)
     for key in ('name', 'version', 'build', 'subdir'):
@@ -77,6 +98,9 @@ def metadata(path, subdirs):
                 if field in entry and not HASH.fullmatch(str(entry[field])):
                     raise ValueError('invalid payload checksum')
         names = {e['_path'] for e in entries}
+        if files is not None and names != set(files) and record.get('noarch') == 'python':
+            entries = installed_noarch_paths(files, entries)
+            names = {e['_path'] for e in entries}
         if len(names) != len(entries) or files is not None and names != set(files):
             raise ValueError('installed file manifests disagree')
     return record, entries
@@ -131,7 +155,7 @@ def inspect_entry(prefix, entry, parents, deep, package):
     return None
 
 
-def scan(prefix, deep=False, *, omit=(), subdirs=('linux-64', 'noarch')):
+def scan(prefix, deep=False, *, subdirs=('linux-64', 'noarch')):
     prefix = Path(prefix).absolute()
     report = {'status': 'PASS', 'deep': deep, 'packages': [], 'findings': [], 'counts': {}}
     counts = Counter()
@@ -153,8 +177,6 @@ def scan(prefix, deep=False, *, omit=(), subdirs=('linux-64', 'noarch')):
         if history.is_symlink() or not history.is_file():
             finding('invalid_history')
         for path in sorted(folder.glob('*.json')):
-            if path.name in omit:
-                continue
             try:
                 record, entries = metadata(path, subdirs)
             except (OSError, ValueError, RecursionError):

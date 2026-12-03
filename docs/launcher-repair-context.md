@@ -1,21 +1,16 @@
-# Script context for standalone Spyder launcher repair
+# Standalone Windows Spyder launcher repair
 
-`09-repair-launchers.ps1` extracts only the AST for `Install-SpyderLauncher` from the integrity-checked `02-install-science.ps1`. The installer body is bypassed. Creating a script block with `[scriptblock]::Create(functionText)` loses the original file context, leaving `$PSScriptRoot` empty inside the extracted function. The first `Join-Path $PSScriptRoot 'science-launcher-common.ps1'` call failed after approval and before any launchers were written. The failure came from the empty script root. `Layout.Root`, `Layout.Bin`, `Layout.Science` and `SystemRoot` already resolved correctly.
-
-The function accepts a `SourceDirectory` parameter that defaults to `$PSScriptRoot` when the main installer calls it. The standalone repair script explicitly passes its own integrity-checked directory.
+Use the launcher repair when the selected Science environment is present but its Spyder script, command or desktop shortcut needs attention. Close Spyder and its kernels and deactivate the environment first. From the extracted source tree under the original Windows user account, inspect Home or substitute `Safe` for the other layout.
 
 ```powershell
-Install-SpyderLauncher -Layout $layout -SourceDirectory $PSScriptRoot
+.\windows\09-repair-launchers.ps1 -Mode Home
+.\windows\09-repair-launchers.ps1 -Mode Home -Apply
 ```
 
-Both source-file `Join-Path` calls use this parameter. The selected layout and the shared launcher path helper still determine the destination paths. The repair retains the package identity checks, configuration and Micromamba hashes, interactive `[y/N]` approval, active-use check, update lock and protection for shortcuts that point elsewhere.
+The check displays the selected prefix and exact launcher paths. `-Apply` requires an interactive confirmation. The repair validates recorded installer ownership, Science Python and Spyder executables, Micromamba's release checksum and any existing desktop shortcut. It locks and rechecks the selected root before applying. The action only updates the launcher files shown in the preview.
 
-## Regression coverage
+## Maintainer notes
 
-`tests/test_launcher_repair.ps1` launches the `09-repair-launchers.ps1` entry point from a real `.ps1` file in a separate Windows PowerShell 5.1 process. Test bootstrap files substitute temporary fixture paths at the user and operating-system boundaries and simulate console responses. Production code compares all 490 synthetic package identities, checks the release's foundation requirements and runs the launcher function. `WScript.Shell` creates and reads real `.lnk` files only in the temporary test directory. The tests run without starting Python, Spyder or Micromamba.
+The repair reads the verified `Install-SpyderLauncher` function from the normal Windows installer. It supplies the verified source directory explicitly because evaluating the function's text does not retain the original script's `$PSScriptRoot`. Both entry points therefore use the same launcher generation and WScript code. Earlier transaction-era launcher evidence is available at [the 0.9.3 revision](https://github.com/kmiikki/scientific-python/blob/f8b56c849247aeec5e6b1982418e36fbc8b1ec75/docs/launcher-repair-context.md).
 
-Coverage includes approval, repeat runs, check-only mode, No or an empty response, non-interactive execution, package identity, configuration and executable mismatches, an active environment, inputs that change while approval is pending, and shortcuts pointing elsewhere. A regression case reproduces the original context error by omitting `SourceDirectory`. A separate case verifies the default for a function defined directly in a file.
-
-## Manual repair
-
-Close Spyder and other Python processes using the environment, then deactivate `science`. In its default mode, `09-repair-launchers.ps1` checks the repair plan. Review it before adding `-Apply`, which requires an interactive console and separate approval with No as the default. The repair writes only the launchers and their shared helper. Package-source finalization, installer state reports and historical commit evidence are separate.
+The [repair fixture](../tests/test_launcher_repair.ps1) runs the actual entry point with disposable paths and inert executables. Cases cover check-only, approval, repeat, empty or declined confirmation, noninteractive execution, ownership and executable mismatches, missing Spyder, an active Science session, changed input, a foreign shortcut and an active installer lock. PowerShell on Linux uses an inert WScript substitute. The same fixture on native Windows creates and validates a real `.lnk` in a disposable directory. The [native acceptance checklist](release-checklist.md#native-acceptance-checklist) also requires launching Spyder in the original user's desktop session.

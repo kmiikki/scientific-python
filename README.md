@@ -1,127 +1,56 @@
-# 🔬 Scientific Python Environment
+# Scientific Python Environment
 
-**A comprehensive scientific Python environment — without the installation headaches.**
+Scientific Python Environment is a menu-driven frontend for Micromamba on Ubuntu and Windows. It sets up a user-owned scientific Python workspace with Spyder, IPython, JupyterLab, numerical libraries, image and video tools, and optional PyTorch. Micromamba resolves, displays, downloads and applies package changes using its normal cache. For a CUDA profile that needs CEP 46 support, a verified, isolated Conda tool can perform the same operation.
 
-*Stop fighting dependencies. Start doing science.*
+**0.9.4 development version.** Review the native package plan before approving it, including any downgrades and removals. The installer performs quick checks after installation. Use **Validation** for deeper package and runtime checks. See [testing](docs/testing.md#094-development-verification) for the scope of current verification.
 
-🐧 Ubuntu 24.04 / 26.04 · 🪟 Windows 11 · 🐍 Python 3.14 · 📄 MIT License
+[Ubuntu installation](docs/ubuntu-installation.md) · [Windows installation](docs/windows-installation.md) · [Package configuration and manual management](docs/configuration.md) · [Diagnostics and recovery](docs/package-recovery.md) · [Architecture](docs/architecture.md)
 
-Set up a scientific Python workspace with **Spyder, JupyterLab, numerical tools, machine learning, image processing and video support**. A guided menu checks your setup, resolves dependencies and asks you to approve the package changes.
+## Quick start
 
-**0.9.3 – Unreleased.** Ubuntu includes package integrity checks and an approved repair workflow for interrupted updates. See the [recovery guide](docs/package-recovery.md). The default environment includes PDF and offline HTML reporting. Fresh installations offer a PyTorch choice. The installer reports progress from package approval through verification, and the removal menu separates Science, the Micromamba executable and the whole Micromamba directory. The [USB Camera Test](docs/camera-testing.md) is optional. See [known limitations](docs/known-limitations.md) before installing.
+Download **Code → Download ZIP** from the project's GitHub page, or use a versioned installer ZIP. Keep the platform directory and its sibling `shared/` together. Start with a trusted source copy. The local SHA-256 manifests check consistency with that copy.
 
-[Ubuntu guide](docs/ubuntu-installation.md) · [Windows guide](docs/windows-installation.md) · [Customize packages](docs/configuration.md) · [Development and releases](docs/release-checklist.md)
+### Ubuntu 24.04 or 26.04 LTS (x86-64)
 
-## 🎯 Why This Project?
+1. Open a terminal in the extracted folder as your normal user.
+2. Run `bash linux/00-menu.sh`.
+3. Choose **1 — Install/update Scientific Python**, select a layout and review the native package plan. A new Recommended installation uses `~/micromamba`. Choose **Existing** to reuse a root and executable.
+4. Open **Scientific Python - Spyder** from the application menu or run `science-spyder` in a new terminal.
 
-Getting Python libraries to work together can take time away from research and learning. This project brings a broad selection into one environment, with a consistent installation workflow on Windows and Ubuntu.
+### Windows 11 (x64)
 
-You do not need to learn Conda commands to use the installer. To customize the package selection, edit **one JSON list** and run **Install/update** again. The installer validates the configuration, resolves dependencies, downloads packages and verifies their checksums automatically.
+1. Extract the entire ZIP locally and double-click **`windows/00-START-HERE.cmd`**.
+2. Choose **1 — Install/update Scientific Python** and confirm the Home or Safe layout. Continue under the same Windows account. Preparation may request administrator approval for a separate system change.
+3. Review the native package plan and approve it in the console.
+4. Open **Scientific Python science - Spyder** from the desktop shortcut, or run `science-spyder.cmd` from a new terminal after PATH setup.
 
-## ✨ Key Features
+The Home prefix is usually `%USERPROFILE%\micromamba\envs\science`. Safe uses a dedicated per-user directory under `C:\micromamba`. The [Windows guide](docs/windows-installation.md) explains preparation and layout selection.
 
-- **A ready-made scientific workspace:** 45 direct package requests, plus their dependencies.
-- **Familiar development tools:** Spyder 6.1.8, IPython and JupyterLab.
-- **One editable package list:** your choices survive installer source updates.
-- **Reviewed package changes:** approved versions, builds and archive hashes are checked again before execution.
-- **Careful migration:** previous choices are backed up and preserved; uncertain legacy installations stop for clarification.
-- **User-scoped environments:** installation and removal target the selected Science environment, with checks protecting other environments.
-
-## 💻 Supported Platforms
-
-| Platform | Target | Acceptance status |
-|---|---|---|
-| Ubuntu 24.04 LTS | x86-64, desktop session | v0.9.2 fresh installs and Science removal with and without CUDA PyTorch passed in native Ubuntu 24.04 LTS tests. GPU computation, camera and installation progress checks passed. The maintainer accepted the Unreleased update and the PDF and HTML tests on Niobium. |
-| Ubuntu 26.04 LTS | x86-64, desktop session | Earlier fresh installation passed. Current update and legacy ownership acceptance pending. |
-| Windows 11 | x86-64, Windows PowerShell 5.1 | v0.9.2 PowerShell checks passed on Linux. Native integrated installer acceptance is pending. |
-
-The environment uses ordinary **GIL-enabled Python 3.14**, **OpenCV 5.x with Qt6** and **FFmpeg 9.x GPL**. ARM systems and other operating systems are outside this release's scope.
-
-## 🚀 Quick Start
-
-On the project’s GitHub page, choose **Code → Download ZIP** to download `scientific-python-main.zip`. Use the **Releases** tab for tagged milestones.
-
-Keep the **entire extracted project folder** together, including `shared/`. Do not copy a single installer script out of it. Work from a trusted source copy; the local manifests check file consistency, not publisher identity.
-
-### Ubuntu 24.04 / 26.04
-
-1. Open a terminal in the extracted project folder.
-2. Start the menu:
-
-   ```bash
-   bash linux/00-menu.sh
-   ```
-
-3. Choose **1 — Install/update Scientific Python**, select a layout and review the proposed changes. The recommended new directory is `~/micromamba`. Choose **Existing** to reuse a previous one.
-4. After installation, launch **Scientific Python - Spyder** from the application menu, or run `science-spyder` in a new terminal. A desktop shortcut is offered where supported.
-
-Run as your normal user. Normal installation does not require `sudo`. Ubuntu's system Python 3 and Bash start the installer; it creates the scientific Python environment separately. See the [Ubuntu guide](docs/ubuntu-installation.md) for existing installations and removal.
-
-### Windows 11
-
-1. Extract the whole project folder to a local folder.
-2. Open `windows/` and double-click **`00-START-HERE.cmd`**.
-3. Choose **1 — Install/update Scientific Python**, then review the selected layout and package transaction. Use your normal account. Preparation may request elevation for a required Windows setting. Restart Windows if prompted, then choose option 1 again.
-4. Launch **Scientific Python science - Spyder** from the desktop shortcut, or use `science-spyder.cmd` from a new terminal after PATH setup.
-
-The usual environment location is `%USERPROFILE%\micromamba\envs\science`. An alternative **Safe** layout uses a dedicated per-user directory under `C:\micromamba`. See the [Windows guide](docs/windows-installation.md) for preparation and migration requirements.
-
-## 📦 Included Packages
+## Included packages
 
 | Work | Examples |
 |---|---|
-| 🔬 Scientific computing | NumPy, SciPy, SymPy, Numba, Pint, uncertainties |
-| 📊 Data analysis | pandas, Polars, Xarray, Statsmodels, PyArrow, HDF5 and NetCDF tools |
-| 📄 Scientific reporting | ReportLab, pypdf, Jinja2, Matplotlib PDF and self-contained Plotly HTML |
-| 📈 Visualization | Matplotlib, Seaborn, Plotly |
-| 🤖 Machine learning | scikit-learn, XGBoost, SHAP, Optuna |
-| 📷 Images and video | OpenCV, scikit-image, Pillow, ImageIO, PyWavelets, FFmpeg |
-| 🧪 Interactive development and testing | Spyder, JupyterLab, IPython, Hypothesis |
-| 📁 Files and instruments | openpyxl, XlsxWriter, pyserial, ExifRead, Shapely |
+| Scientific computing | NumPy, SciPy, SymPy, Numba, Pint, uncertainties |
+| Data analysis | pandas, Polars, Xarray, Statsmodels, PyArrow, HDF5 and NetCDF tools |
+| Scientific reporting | ReportLab, pypdf, Jinja2, Matplotlib PDF and self-contained Plotly HTML |
+| Visualization | Matplotlib, Seaborn, Plotly |
+| Machine learning | scikit-learn, XGBoost, SHAP, Optuna |
+| Images and video | OpenCV, scikit-image, Pillow, ImageIO, PyWavelets, FFmpeg |
+| Interactive development and testing | Spyder, JupyterLab, IPython, Hypothesis |
+| Files and instruments | openpyxl, XlsxWriter, pyserial, ExifRead, Shapely |
 
-The [complete default configuration](shared/science-release.default.json) contains all 45 direct requests. Windows uses an FFmpeg minimum of 9.0.1; Ubuntu uses 9.0.2. Additional dependencies are resolved automatically.
+The [shared default configuration](shared/science-release.default.json) contains 45 direct requests. The foundation includes GIL-enabled Python 3.14, Spyder, OpenCV 5.1 or later with Qt6 and FFmpeg 9.x GPL. The supported version and build constraints are in the configuration. For PyTorch, select **No PyTorch**, **CPU** or **NVIDIA CUDA** on a fresh install or through **O — Configure optional packages and install/update**. See [CUDA compatibility](docs/configuration.md#optional-pytorch), [reporting examples](docs/scientific-reporting.md) and the optional [USB camera test](docs/camera-testing.md).
 
-See [Scientific Reporting and Document Generation](docs/scientific-reporting.md) for an example, the functional check and current acceptance results.
+## Customize and maintain Science
 
-A fresh installation defaults to **No PyTorch**. Choose [PyTorch CPU or NVIDIA CUDA](docs/configuration.md#optional-pytorch) there or use **O — Configure optional packages and install/update** to change an existing selection. Torchvision, LightGBM and Pingouin can also be requested.
+Menu **Package configuration location** shows the active per-user `science-release.json`. Edit the package list to add a request or apply a version or build constraint. The installer can offer release-default changes separately and preserves your choices unless you approve a configuration change.
 
-## ⚙️ Configuration
+You can also use Micromamba directly to add or remove packages, or use the selected Science interpreter with pip for packages unavailable through your Conda channels. Close Science kernels before changing packages. Install/update keeps independent user-installed packages unless the native solver proposes a dependency change you approve. Deleting a request only changes future Install/update requests. To uninstall an installed optional package, select its removal where offered or use [the explicit native removal procedure](docs/configuration.md#manual-package-management).
 
-After selecting an installation target, the installer creates or migrates your active `science-release.json`:
+Run **Diagnostics** after a failed or interrupted installation. **Remove Science environment** targets the selected prefix and its managed launchers, including a recognized interrupted fresh installation. Other environments can share the same executable and root. **Total Remove** is a separate, explicitly confirmed whole-directory operation. See the [recovery guide](docs/package-recovery.md) and [known limitations](docs/known-limitations.md).
 
-| Platform | Default active configuration |
-|---|---|
-| Ubuntu | `~/.config/scientific-python/science-release.json` (or the configured XDG location) |
-| Windows | `%LOCALAPPDATA%\ScientificPython\science-release.json` |
+## Development and license
 
-Open that file in a text editor and change **only `ScientificPackages`**. For example, add `"pingouin"`, or replace `"numpy"` with `"numpy>=2,<3"`. Keep valid JSON commas and quotes, then run Install/update again.
+See the [development and release checklist](docs/release-checklist.md) and [deletion log](docs/deletion-log.md). For an issue report, include the OS, Scientific Python version, failing step and redacted diagnostics. Review logs for private paths, credentials and project data before sharing.
 
-Interactive Install/update now offers absent release-default requests before solving. The default answer is **No**; approval appends only the displayed requests and preserves your constraints and channels. Non-interactive runs preserve the file. Effective-configuration success and release-default coverage are [reported separately](docs/release-package-upgrade.md).
-
-**You never need to calculate checksums, edit manifests, resolve dependencies by hand or run package-management commands.** The six foundation requests must remain compatible with this release's Python, Spyder, Arrow and media policy. See [configuration and migration](docs/configuration.md).
-
-## 🔄 Updating Your Environment
-
-Use **1 — Install/update Scientific Python**. Your active JSON remains authoritative after extracting a new installer. After approval, step `[6/9] Installing packages` reports elapsed time and activity about every five seconds during longer operations, including package verification after Micromamba exits.
-
-Removing a request from JSON stops requesting it. **This release does not automatically uninstall an already installed package when its request is removed.** It may also remain required by another package. Package synchronization and ownership tracking are future work.
-
-## 🛠️ Troubleshooting
-
-- **Migration stops:** restore the original configuration and, for legacy Windows JSON without a package list, its matching `science-release.ps1`. Existing installed dependencies cannot reliably reconstruct your original choices.
-- **Configuration is rejected:** check JSON quotes, commas, duplicate package names and incompatible version/build restrictions.
-- **Environment is in use:** close Spyder, kernels and other Science processes, then try again.
-- **Checksum or approved-plan mismatch:** stop and inspect the reported evidence; the installer will not silently substitute another plan.
-- **Startup or media problem:** use menu **D**, then follow the [troubleshooting guide](docs/known-limitations.md#troubleshooting-and-reporting).
-
-## 📝 Known Limitations
-
-Interrupted native package commits have no guaranteed automatic rollback. See the [0.9.2 Ubuntu acceptance results](docs/testing.md#v092-ubuntu-2404-lts-acceptance), [known limitations](docs/known-limitations.md) and [technical design](docs/architecture.md).
-
-## 🤝 Contributing
-
-Reproducible reports and small, focused improvements are welcome. Include your OS version, installer version, the failing step and redacted diagnostics. Remove private paths, credentials and project data before sharing logs. See [testing](docs/testing.md) for the maintainer checks.
-
-## 📄 License
-
-Installer source code is licensed under the [MIT License](LICENSE). Micromamba and the installed Python/native packages retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+Installer source code is licensed under the [MIT License](LICENSE). Downloaded tools and packages retain their own licenses. [Third-party notices](THIRD_PARTY_NOTICES.md)

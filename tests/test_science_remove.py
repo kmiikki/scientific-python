@@ -161,7 +161,12 @@ class ScopedRemovalTests(unittest.TestCase):
         preserved = (self.other_payload, self.cache_payload, self.binary,
                      self.configuration, self.active_configuration, self.bashrc)
         contents = {path: path.read_bytes() for path in preserved}
-        with patch.object(manager.lifecycle, 'tree_metadata', side_effect=AssertionError('Unexpected tree walk')):
+        walk = os.walk
+        def scoped_walk(path, *args, **kwargs):
+            target = Path(path)
+            self.assertFalse(target.is_relative_to(self.other) or target.is_relative_to(self.root / 'pkgs'))
+            return walk(path, *args, **kwargs)
+        with patch.object(os, 'walk', side_effect=scoped_walk):
             report = self.run_removal(busy=lambda _: False)
             again = self.run_removal(busy=lambda _: False)
         for result in (report, again):

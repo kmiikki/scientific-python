@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import signal
 import shlex
 import shutil
 import subprocess
@@ -31,12 +30,11 @@ spec = importlib.util.spec_from_file_location('science_manager', BUNDLE / 'scien
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 LABELS = ['Checking operating system', 'Selecting Micromamba root', 'Checking Micromamba',
-          'Resolving dependencies', 'Reviewing package changes', 'Installing packages',
-          'Installing Spyder launchers', 'Running automatic tests', 'Finalizing installation']
+          'Reviewing and applying packages', 'Installing Spyder launchers', 'Checking the runtime']
 
 
 def step(number, status):
-    print('[{}/9] {:32} {}'.format(number, LABELS[number - 1], status), flush=True)
+    print('[{}/{}] {:32} {}'.format(number, len(LABELS), LABELS[number - 1], status), flush=True)
 
 
 def print_installer_heading(version):
@@ -253,7 +251,7 @@ def select(home=None, detection=None, reader=input, manage_science=True):
     Functionality is the same as Recommended.
 3 – Existing
     Reuses your executable and root, avoids a parallel root and preserves other environments.
-    Micromamba 2.10.0 user-local promotion is offered separately; the root is retained.
+    A compatible executable is reused; an upgrade for old versions is a separate choice.
 4 – Custom
     Choose a dedicated directory, for example on a separate disk.
     Paths and write permissions are checked; unmanaged files are never replaced.''')
@@ -284,7 +282,7 @@ def select(home=None, detection=None, reader=input, manage_science=True):
         binaries = usable.get(str(root))
         if not binaries:
             raise m.InstallError('The selected root has no verified executable association. No changes made.')
-        config = m.release()
+        config = m.science_config.read_json(BUNDLE / 'science-installer-release.json')
         try:
             mm = verified_existing_binary(home, root, detection, config)
             if str(mm) not in binaries:
@@ -416,9 +414,9 @@ def check_micromamba(mm, root, config, runner=m.run_process, require_contract=Tr
     if not require_contract: return actual
     if m.version(actual) < m.version('2.3.2'):
         raise m.InstallError('Existing Micromamba must be >=2.3.2 and support the tested CLI contract.')
-    for args, required in [(['create', '--help'], ['--dry-run', '--download-only', '--no-pyc', '--offline', '--json']),
-                           (['update', '--help'], ['--all', '--dry-run']), (['env', 'update', '--help'], ['--prune', '--file', '--dry-run']), (['run', '--help'], ['--prefix']),
-                           (['env', 'remove', '--help'], ['--prefix'])]:
+    for args, required in [(['install', '--help'], ['--dry-run', '--no-pyc', '--no-allow-uninstall', '--force-reinstall']),
+                           (['update', '--help'], ['--no-prune-deps']),
+                           (['remove', '--help'], ['--no-prune-deps', '--dry-run'])]:
         probe = runner([mm, *args], env=m.isolated_env(root, mm), timeout=15)
         if probe.returncode or not all(flag in probe.stdout for flag in required):
             raise m.InstallError('Existing Micromamba lacks required functions: ' + ' '.join(args))
@@ -455,15 +453,11 @@ def normal_micromamba_selection(mm, root, home, verify_hook=False):
 
 def ensure_micromamba(mm, root, config, home, reader=input):
     actual = check_micromamba(mm, root, config, require_contract=False)
-    if actual == config['MicromambaVersion']:
-        check_micromamba(mm, root, config)
-    if actual == config['MicromambaVersion'] and normal_micromamba_selection(mm, root, home):
-        return mm, actual
+    if m.version(actual) >= m.version('2.3.2'):
+        return mm, check_micromamba(mm, root, config)
     current_root = os.environ.get('MAMBA_ROOT_PREFIX')
     if current_root and Path(current_root).resolve() != Path(root).resolve():
         raise PreparationPending('The normal Bash root differs from the selected installation root. No automatic root migration or binary/shell switch was performed. Select the current root with Existing, or explicitly configure the intended root in your calling Bash and restart. Current root: ' + current_root + '; selected root: ' + str(root))
-    if actual == config['MicromambaVersion']:
-        print('The binary is already at the target version. Bash/PATH selection still needs verification or setup; the verified binary will be reused.')
     print('Current Micromamba: ' + actual + ' at ' + str(mm))
     print('Target: ' + config['MicromambaVersion'] + ' at ' + str(home / '.local/bin/micromamba'))
     print('The system executable is retained. Only approved per-user binary/Bash selection files are changed and backed up. No environment packages are changed.')
@@ -599,7 +593,8 @@ def native_version(mm):
 
 def current_versions(root, mm):
     try:
-        installed = m.records(root / 'envs/science')
+        prefix = root / 'envs/science'
+        installed = m.records(prefix) if prefix.exists() else {}
         values = {name: installed.get(name, {}).get('version', 'not installed')
                   for name in ('python', 'spyder', 'opencv', 'ffmpeg')}
     except (m.InstallError, OSError, ValueError, TypeError, AttributeError):
@@ -623,10 +618,10 @@ def preflight(mode, root, mm, config, shortcut, validate=False):
     print('\n             Current                  Target\n' + '-' * 61)
     configured = {m.spec_name(value): value for value in config['ScientificPackages']}
     for name, target in [('micromamba', config['MicromambaVersion'] + ' (separate approval for version changes)'),
-                         ('python', '3.14.x (GIL)'), ('spyder', '6.1.8'), ('opencv', configured['opencv'] + ' (5.x Qt6; no downgrade)'),
-                         ('ffmpeg', configured['ffmpeg'] + ' (9.x GPL; no downgrade)')]:
+                         ('python', '3.14.x (GIL)'), ('spyder', configured['spyder']), ('opencv', configured['opencv'] + ' (5.x Qt6)'),
+                         ('ffmpeg', configured['ffmpeg'] + ' (9.x GPL)')]:
         print('{:12} {:24} {}'.format(name.capitalize(), values[name], target))
-    print('The exact resolved target versions will be shown before approval.\n')
+    print('The package manager shows the exact resolved target versions before approval.\n')
     return action
 
 
@@ -665,164 +660,36 @@ def diagnostics(root, mm, output, home=None, launcher=None, deep=False):
     return report
 
 
-class PackageProgress:
-    """One elapsed clock for the approved package phase, independent of output."""
-
-    def __init__(self, interval=5):
-        self.interval = interval
-        self.lock = threading.Lock()
-        self.stopped = threading.Event()
-        self.worker = None
-        self.last_second = -1
-        self.process = None
-        self.activity = 'Python: preparing approved transaction'
-
-    def start(self):
-        self.started = time.monotonic()
-        self.report()
-        worker = threading.Thread(target=self.heartbeat, name='science-package-progress', daemon=True)
-        worker.start()
-        self.worker = worker
-
-    def stop(self):
-        if self.worker is not None:
-            self.stopped.set()
-            self.worker.join()
-            self.worker = None
-
-    def heartbeat(self):
-        while not self.stopped.wait(self.interval):
-            self.report()
-
-    def set_activity(self, activity, process=None):
-        with self.lock:
-            self.activity, self.process = activity, process
-
-    def report(self):
-        with self.lock:
-            seconds = int(time.monotonic() - self.started)
-            if seconds <= self.last_second:
-                return
-            self.last_second = seconds
-            activity = self.activity
-            if self.process is not None and self.process.poll() is not None:
-                activity = 'Python: collecting Micromamba output'
-            sys.stdout.write('[6/9] Installing packages  RUNNING  Elapsed: {:02}:{:02}  {}\n'
-                             .format(*divmod(seconds, 60), activity))
-            sys.stdout.flush()
-
-
-def run_package_process(argv, env=None, timeout=1800, progress=None, capture_limit=64 * 1024 * 1024):
-    """Drain both streams with bounded buffers while the native child runs."""
-    start = time.monotonic()
-    process = subprocess.Popen([str(arg) for arg in argv], env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-    streams = [bytearray(), bytearray()]; overflow = [False, False]; errors = []
-
-    def drain(source, index):
-        try:
-            with source:
-                for part in iter(lambda: source.read1(65536), b''):
-                    remaining = capture_limit - len(streams[index])
-                    streams[index].extend(part[:remaining])
-                    overflow[index] |= len(part) > remaining
-        except OSError as error:
-            errors.append(error)
-
-    threads = [threading.Thread(target=drain, args=(pipe, index), daemon=True)
-               for index, pipe in enumerate((process.stdout, process.stderr))]
-    for thread in threads:
-        thread.start()
-    try:
-        if progress:
-            if '--download-only' in argv:
-                activity = 'Micromamba: extracting approved archives'
-            elif '--dry-run' in argv:
-                activity = 'Micromamba: checking offline transaction'
-            else:
-                activity = 'Micromamba: applying approved transaction'
-            progress.set_activity(activity, process)
-        remaining = timeout - (time.monotonic() - start)
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(argv, timeout)
-        process.wait(timeout=remaining)
-        for thread in threads:
-            thread.join(max(0, min(5, timeout - (time.monotonic() - start))))
-        if any(thread.is_alive() for thread in threads) or errors:
-            raise m.InstallError('Micromamba output did not close cleanly; transaction result cannot be verified.')
-    except BaseException:
-        if os.name == 'posix':
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGTERM)
-        elif process.poll() is None:
-            process.terminate()
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill(); process.wait()
-        if os.name == 'posix':
-            # The leader can exit before its post-link children.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-        raise
-    finally:
-        if progress:
-            progress.set_activity('Python: processing and verifying Micromamba results')
-    out, err = [value.decode('utf-8', 'replace') for value in streams]
-    if any(overflow):
-        # Retain the native exit code and error. Do not accept partial JSON.
-        err += '\nCapture limit exceeded; native exit {}. Transaction output cannot be verified.\n'.format(process.returncode)
-        return subprocess.CompletedProcess(argv, process.returncode or 1, '', err)
-    return subprocess.CompletedProcess(argv, process.returncode, out, err)
-
-
-def logged_runner(argv, package_progress=None, **kwargs):
+def logged_runner(argv, **kwargs):
     write_log = getattr(sys.stdout, 'write_log', None)
     if write_log:
-        write_log('\nPROCESS: ' + repr([str(a) for a in argv]) + '\n')
-    value = (run_package_process(argv, progress=package_progress, **kwargs) if package_progress
-             else m.run_process(argv, **kwargs))
+        write_log('\nPROCESS: ' + repr([str(arg) for arg in argv]) + '\n')
+    result = m.run_process(argv, **kwargs)
     if write_log:
-        write_log('EXIT: ' + str(value.returncode) + '\nSTDOUT:\n' + value.stdout + '\nSTDERR:\n' + value.stderr + '\n')
-    return value
+        write_log('EXIT: ' + str(result.returncode) + '\nSTDOUT:\n' + result.stdout + '\nSTDERR:\n' + result.stderr + '\n')
+    return result
 
 
-def install_packages(root, config, on_step=None, *, interval=5, **options):
-    monitor = PackageProgress(interval)
-
-    def progress(number, status):
-        if on_step:
-            on_step(number)
-        if number == 6:
-            if status == 'RUNNING':
-                monitor.start()
-                return
-            monitor.stop()
-        step(number, status)
-
-    def runner(argv, **kwargs):
-        return logged_runner(argv, package_progress=monitor if monitor.worker else None, **kwargs)
-
-    try:
-        return m.sync(root, config, runner=runner, progress=progress, activity=monitor.set_activity, **options)
-    finally:
-        monitor.stop()
+def install_packages(root, config, **options):
+    return m.sync(root, config, runner=logged_runner, **options)
 
 
-def run_runtime(root, mm):
+def run_runtime(root, mm, *, validate=False):
     output = root / 'science-runtime.json'
     # A stale PASS can never certify a new unsuccessful attempt.
     m.write_json(output, {'status': 'FAIL', 'checks': {}, 'reason': 'Runtime tests have not completed'})
-    args = [mm, 'run', '-r', root, '-p', root / 'envs/science', root / 'envs/science/bin/python',
-            BUNDLE / 'science-runtime-check.py', '--prefix', root / 'envs/science', '--output', output, '--kernel', '--gui-auto']
-    result = logged_runner(args, env=m.isolated_env(root, mm), timeout=1800)
+    prefix = root / 'envs/science'
+    args = [mm, '--no-rc', 'run', '-r', root, '-p', prefix, prefix / 'bin/python',
+            BUNDLE / 'science-runtime-check.py', '--prefix', prefix, '--output', output]
+    args.extend(('--kernel', '--gui-auto') if validate else ('--quick',))
+    result = logged_runner(args, env=m.isolated_env(root, mm), timeout=1800 if validate else 120)
     print(result.stdout, end=''); print(result.stderr, end='', file=sys.stderr)
     report = json.loads(output.read_text())
     if result.returncode or report.get('status') not in ['PASS', 'PENDING']: raise m.InstallError('Runtime tests failed. See runtime report and detailed log.')
     return report
 
 
-def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, package_status, other_environments="PENDING", *, release_version):
+def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, package_status, *, release_version):
     print_installer_heading(release_version)
     print('Installation status: ' + status)
     print('Package installation: ' + package_status)
@@ -832,9 +699,8 @@ def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, p
         print('Requested packages/imports: '+selection['status'])
         print('Release defaults not requested: '+(', '.join(selection['release_not_requested']) or 'none'))
         print('Release defaults not installed: '+(', '.join(selection['release_not_installed']) or 'none'))
-    print('Other environments  : ' + other_environments)
     actual_mm = native_version(mm)
-    print('Micromamba version  : ' + actual_mm + (' PASS' if actual_mm == m.release()['MicromambaVersion'] else ' PENDING (target 2.10.0)'))
+    print('Micromamba version  : ' + actual_mm)
     print('User GUI acceptance : PENDING (GNOME search, Spyder and IPython kernel)')
     print('Installation mode   : ' + mode)
     print('Micromamba exe      : ' + str(mm))
@@ -850,13 +716,13 @@ def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, p
     print('Desktop launcher trust: ' + str(launchers.get('desktop_launcher_trust', {}).get('status', 'SKIP')))
     print('Desktop shortcut    : ' + shortcut)
     transaction = m.transaction_state(root)
-    for key in ('transaction_state', 'environment_changed', 'observed_packages', 'postcheck', 'repair_required'):
+    for key in ('environment_state', 'repair_required'):
         print('{}: {}'.format(key, transaction.get(key, 'unknown')))
     print('Log file            : ' + str(log))
     print('Diagnostic report   : ' + str(report))
 
 
-def select_optional_packages(reader=None, output=print, *, fresh=False):
+def select_optional_packages(reader=None, output=print, *, fresh=False, root=None, mm=None, home=None):
     reader = reader or input
     config = m.science_config
     path = config.active_path()
@@ -873,7 +739,7 @@ def select_optional_packages(reader=None, output=print, *, fresh=False):
     output('1  PyTorch CPU')
     output('2  PyTorch NVIDIA CUDA')
     if not fresh:
-        output('R  Remove the PyTorch request')
+        output('R  Remove optional PyTorch packages')
     output('Q  Back')
     choices = ('0', '1', '2', 'q') if fresh else ('1', '2', 'r', 'q')
     while True:
@@ -888,17 +754,70 @@ def select_optional_packages(reader=None, output=print, *, fresh=False):
         output('Unknown selection.')
     if choice == 'q':
         return False
-    if choice == 'r' and ask('Remove the configuration request only? [y/N]: ', 'n', reader).lower() not in ('y', 'yes'):
-        return False
     selection = {'0': 'remove', '1': 'cpu', '2': 'cuda', 'r': 'remove'}[choice]
-    backup = config.choose_pytorch_request(BUNDLE, selection, path, expected=original)
+    installed = choice == 'r' and root is not None and (root / 'envs/science').exists()
+    if choice == 'r' and ask('Review removal of optional PyTorch packages from Science? [y/N]: ', 'n', reader).lower() not in ('y', 'yes'):
+        return False
+    with m.locked(root) if installed else contextlib.nullcontext():
+        if m.safety.read_regular(path)[0] != original:
+            raise config.ConfigError('Configuration changed during review; start again.')
+        if installed:
+            if mm is None:
+                raise m.InstallError('Select a verified Micromamba executable for removal.')
+            names = m.conda_torch_names
+            candidate = {**m.release(), 'ScientificPackages': [spec for spec in value['ScientificPackages']
+                                                               if m.spec_name(spec) not in names]}
+            if not m.remove_optional(root, candidate, names, mm, home):
+                output('No PyTorch packages were removed. The configuration is unchanged.')
+                return False
+        backup = config.choose_pytorch_request(BUNDLE, selection, path, expected=original)
     if backup:
         output('Previous package configuration saved to ' + str(backup))
     if choice == 'r':
-        output('PyTorch is no longer requested. Installed packages were preserved.')
+        output('PyTorch is no longer requested in the active configuration.')
         return False
     output('No PyTorch selected.' if choice == '0' else 'PyTorch ' + selection.upper() + ' selected.')
     return True
+
+
+def repair_action(root, mm, home, *, apply=False, reader=input):
+    state = m.transaction_state(root)['environment_state']
+    print('Science prefix:', root / 'envs/science')
+    print('Environment state:', state)
+    evidence = m.legacy_inventory(root)
+    if evidence:
+        print('Retained legacy evidence:', ', '.join(evidence))
+    interactive = apply and sys.stdin.isatty() and sys.stdout.isatty()
+    if state == 'create_interrupted':
+        print('Remove the interrupted Science prefix using menu 3 and then choose Install/update to start again.')
+        if interactive:
+            return remove_action(root, mm, home, reader)
+    elif state == 'update_interrupted':
+        print('Native package reinstallation can check an interrupted update in place. Keep your environment backup and configuration.')
+        if interactive and mm and ask('Review native reinstallation of the configured packages? [y/N]: ', 'n', reader).lower() == 'y':
+            m.science_config.initialize(BUNDLE, root=root, reviewer=reader)
+            config = m.release()
+            check_micromamba(mm, root, config)
+            install_packages(root, config, mm=mm, home=home, existing=True, repair=True)
+            run_runtime(root, mm)
+            print('Native recovery and the basic runtime check passed. Run Validation to review the full environment.')
+            return 0
+        return 2
+    elif state in ('invalid_package_database', 'unmanaged'):
+        if state == 'invalid_package_database':
+            print('Restore from a verified backup, or save your configuration and user files, then use menu 3 for approved removal and reinstall. Package records are too damaged for automatic repair.')
+        else:
+            print('Ownership is unverified. Review the prefix and backups in Diagnostics before considering a separate recovery or rebuild.')
+        return 2
+    else:
+        targets = m.legacy_disposable(root)
+        if targets:
+            print('Old disposable work directories:', ', '.join(str(path) for path in targets))
+            print('Approved plans, package history and legacy backups are retained.')
+            if interactive and ask('Remove only the listed work directories? [y/N]: ', 'n', reader).lower() == 'y':
+                m.cleanup_legacy(root, targets, home)
+                print('Legacy work directories removed.')
+    return 0
 
 
 def camera_launcher(arguments):
@@ -945,18 +864,18 @@ def main():
     if sys.argv[1:2] == ['camera']:
         return camera_launcher(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', nargs='?', default='install', choices=['install', 'optional', 'validate', 'diagnostics', 'repair', 'restore-repair', 'remove-science', 'remove-root', 'remove-settings', 'remove-total', 'info'])
+    parser.add_argument('action', nargs='?', default='install', choices=['install', 'optional', 'validate', 'diagnostics', 'repair', 'remove-science', 'remove-root', 'remove-settings', 'remove-total', 'info'])
     parser.add_argument('--output', type=Path)
     parser.add_argument('--deep', action='store_true', help='Hash installed payload during diagnostics.')
     parser.add_argument('--root', type=Path, help='Select a detected root for diagnostics or recovery.')
     parser.add_argument('--apply', action='store_true', help='Review and confirm the displayed recovery plan.')
     args = parser.parse_args()
-    recovery = args.action in ('repair', 'restore-repair')
+    recovery = args.action == 'repair'
     if (args.root and not (recovery or args.action == 'diagnostics')) or (args.apply and not recovery) or (args.deep and args.action != 'diagnostics'):
         parser.error('Invalid options for the selected action.')
     m.verify_bundle()
     home = Path.home()
-    config = m.science_config.read_json(BUNDLE / 'science-installer-release.json') if args.action == 'diagnostics' else m.release()
+    config = m.science_config.read_json(BUNDLE / 'science-installer-release.json')
     detected = detect(home)
     if args.action == 'info':
         print_installer_heading(config['InstallerVersion'])
@@ -970,8 +889,8 @@ def main():
         print('Bounded inventory: ' + json.dumps({key: detected[key] for key in ('details', 'unverified_executables', 'registered_external', 'external_cache_settings', 'unknown')}))
         return 0
     if args.action != 'diagnostics': m.platform_guard()
-    if args.action == 'optional' and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise m.InstallError('Optional package selection requires an interactive terminal.')
+    if args.action in ('install', 'optional') and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise m.InstallError('Open an interactive terminal to review the package manager plan.')
     step(1, 'PASS')
     if args.action == 'remove-total':
         selection = select_inventory_root(detected, removal=True, total=True)
@@ -987,10 +906,8 @@ def main():
             root, mm = select_inventory_root(detected, removal=args.action.startswith('remove-'))
         if root is None:
             return 0
-        if not mm and args.action == 'remove-science':
-            raise m.InstallError('Science removal requires a verified Micromamba executable association.')
         if recovery:
-            return m.helper('repair').interactive(m, root, restore=args.action == 'restore-repair', apply=args.apply)
+            return repair_action(root, mm, home, apply=args.apply)
         mode = 'Existing'
     else:
         mode, root, mm = select(home, detection=detected, manage_science=False)
@@ -1009,11 +926,12 @@ def main():
                 if ask('Approve recovery of the V3 package configuration? [y/N]: ', 'n').lower() not in ('y', 'yes'):
                     raise PreparationPending('V3 configuration recovery declined. No environment changes made.')
                 m.science_config.recover_v3(BUNDLE, root, m.LEGACY_V3_SPECS, m.history_specs(root / 'envs/science'))
-            m.science_config.initialize(BUNDLE, root=root, reviewer=input if interactive and args.action != 'validate' else None)
+            if args.action != 'validate':
+                m.science_config.initialize(BUNDLE, root=root, reviewer=input if interactive else None)
             if args.action == 'install':
                 m.science_config.offer_release_packages(BUNDLE, interactive=interactive)
             if args.action == 'optional' or (args.action == 'install' and fresh and interactive):
-                if not select_optional_packages(fresh=fresh):
+                if not select_optional_packages(fresh=fresh, root=root, mm=mm, home=home):
                     return 0
                 args.action = 'install'
             config = m.release()
@@ -1047,10 +965,9 @@ def main():
     m.safety.plain_path(logdir, missing=True)
     logdir.mkdir(parents=True, exist_ok=True)
     log = logdir / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.log')
-    runtime = {}; launchers = {}; package_status = 'SKIP'; result = 'FAIL'; current_step = 3; other_environments = 'PENDING'
+    runtime = {}; launchers = {}; package_status = 'SKIP'; result = 'FAIL'; current_step = 3
     report_path = log.with_suffix('.diagnostics.json')
     shortcut_status = 'Not requested' if not requested else ('Unsupported' if not shortcut else 'Pending')
-    before_others = None
     with os.fdopen(os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as logfile, contextlib.ExitStack() as streams:
         log_lock = threading.Lock()
         streams.enter_context(contextlib.redirect_stdout(Tee(sys.stdout, logfile, log_lock)))
@@ -1062,8 +979,10 @@ def main():
             preflight(mode, root, mm, config, shortcut, args.action == 'validate')
             if args.action == 'validate':
                 check_micromamba(mm, root, config); step(3, 'PASS')
-                step(4, 'SKIP'); step(5, 'SKIP'); step(6, 'SKIP'); step(7, 'SKIP')
-                current_step = 8; runtime = run_runtime(root, mm); step(8, runtime.get('status', 'FAIL'))
+                current_step = 6; step(6, 'RUNNING')
+                print('Checking installed package records and payload independently of package installation.', flush=True)
+                m.record_check.require_clean(root / 'envs/science', deep=True)
+                runtime = run_runtime(root, mm, validate=True); step(6, runtime.get('status', 'FAIL'))
             else:
                 if mode != 'Existing':
                     if ask('Prepare installer-managed Micromamba in this root? [y/N]: ', 'n').lower() != 'y': raise m.InstallError('Preparation was not approved.')
@@ -1077,21 +996,21 @@ def main():
                 if not recheck_usage(root / 'envs/science', 'updated'): raise m.UsageBlocked(m.processes.inspect(root / 'envs/science'), 'updated')
                 if migration is not None:
                     m.write_migration_receipt(root, home, mm, migration)
-                def select_step(number):
-                    nonlocal current_step
-                    current_step = number
-                before_others = m.lifecycle.other_environments(root)
-                changed = install_packages(root, config, on_step=select_step, mm=mm, existing=mode == 'Existing')
-                package_status = 'SUCCESS' if changed else 'Already up to date'
-                if not changed: print('Operation: Already up to date (package transaction skipped).')
+                changed = install_packages(root, config, mm=mm, existing=mode == 'Existing')
+                package_status = 'SUCCESS' if changed else 'No package changes'
+                step(4, 'PASS')
                 previous = m.read_state(root)
-                content = m.MARKER + '\ninstaller_version=' + config['InstallerVersion'] + '\nstatus=packages_ready\nmode=' + mode.lower() + '\nmicromamba_exe=' + str(mm) + '\nroot_owned=' + previous.get('root_owned', 'false' if mode == 'Existing' else 'true') + '\n'
+                selected_mode = previous.get('mode', mode.lower()) if previous.get('root_owned') == 'true' else mode.lower()
+                content = (m.MARKER + '\ninstaller_version=' + config['InstallerVersion'] +
+                           '\nstatus=packages_ready\nmode=' + selected_mode + '\nmicromamba_exe=' + str(mm) +
+                           '\nroot_owned=' + previous.get('root_owned', 'false' if mode == 'Existing' else 'true') + '\n')
                 m.atomic_bytes(root / '.scientific-python-installer-state', content.encode(), 0o600)
                 index = read_index(home)
                 if str(root) not in index: m.write_json(index_file(home), index + [str(root)])
-                current_step = 7; step(7, 'RUNNING')
+                current_step = 5; step(5, 'RUNNING')
                 desktop = m.artifacts(root, mm=mm, desktop_shortcut=shortcut)
-                m.profile(root)
+                managed_mm = mm == root / 'bin/micromamba' and (root / '.science-root-owner.json').is_file()
+                m.profile(root, mm=mm if managed_mm else None)
                 launchers = launcher_validation(desktop, home)
                 if any(v == 'FAIL' for v in launchers.values()): raise m.InstallError('Launcher verification failed.')
                 if shortcut:
@@ -1100,38 +1019,29 @@ def main():
                     shortcut_status = trust['status']
                     if trust['status'] != 'PASS': print(trust.get('reason', '') + '\n' + trust['instruction'])
                 m.write_json(root / '.science-launchers.json', {'paths': [str(desktop), str(home / '.local/bin/science-spyder')] + ([str(shortcut)] if shortcut else []), 'desktop_shortcut': shortcut_status})
-                step(7, 'PASS'); current_step = 8; step(8, 'RUNNING')
-                runtime = run_runtime(root, mm); step(8, runtime.get('status', 'FAIL'))
-                after_others = m.lifecycle.other_environments(root)
-                other_environments = 'PRESERVED' if before_others == after_others else 'FAIL'
-                m.write_json(root / 'science-other-environments.json', {'status': other_environments, 'before_sha256': m.fingerprint(before_others), 'after_sha256': m.fingerprint(after_others), 'scope': 'All other environment paths, sizes/modes/mtime, symlink targets; content hashes of conda metadata. Payload content is not fully rehashed.'})
-                if other_environments != 'PRESERVED': raise m.InstallError('Other environment verification changed. No automatic repair of other environments was attempted. Review concurrent activity before retrying.')
+                step(5, 'PASS'); current_step = 6; step(6, 'RUNNING')
+                runtime = run_runtime(root, mm); step(6, runtime.get('status', 'FAIL'))
                 m.mark_complete(root, config, mm=mm, mode=mode, micromamba_version=actual)
                 existing = read_index(home)
                 if str(root) not in existing: m.write_json(index_file(home), existing + [str(root)])
-            current_step = 9; diagnostics(root, mm, report_path, home, launchers)
-            step(9, 'PASS'); result = 'SUCCESS'
+            diagnostics(root, mm, report_path, home, launchers)
+            result = 'SUCCESS'
         except (Exception, KeyboardInterrupt) as exc:
-            result = 'PENDING' if isinstance(exc, PreparationPending) else 'BLOCKED' if isinstance(exc, (m.UsageBlocked, m.OperationBlocked)) else 'FAIL'
+            result = 'PENDING' if isinstance(exc, (PreparationPending, m.OperationDeclined)) else 'BLOCKED' if isinstance(exc, (m.UsageBlocked, m.OperationBlocked)) else 'FAIL'
             step(current_step, result); print('ERROR: ' + str(exc), file=sys.stderr)
             file = root / 'science-runtime.json'
-            if current_step == 8 and file.is_file():
+            if current_step == 6 and file.is_file():
                 with contextlib.suppress(OSError, ValueError):
                     runtime = m.record_check.read_object(file)
-            if before_others is not None:
-                try:
-                    other_environments = 'PRESERVED' if before_others == m.lifecycle.other_environments(root) else 'FAIL'
-                except (OSError, m.InstallError):
-                    other_environments = 'UNVERIFIED'
             transaction = m.transaction_state(root)
-            if transaction['repair_required'] or current_step == 6:
-                package_status = transaction['transaction_state']
+            if transaction['repair_required'] or current_step == 4:
+                package_status = transaction['environment_state']
             try: diagnostics(root, mm, report_path, home, launchers)
             except Exception as report_error: print('Diagnostic collection FAIL: ' + str(report_error), file=sys.stderr)
         finally:
             session.close()
             try:
-                summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, other_environments, release_version=config['InstallerVersion'])
+                summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, release_version=config['InstallerVersion'])
             except Exception as summary_error:
                 print('Summary unavailable: ' + str(summary_error), file=sys.stderr)
 
@@ -1141,5 +1051,5 @@ def main():
 
 if __name__ == '__main__':
     try: sys.exit(main())
-    except (m.InstallError, m.safety.SafetyError, OSError, ValueError, subprocess.SubprocessError, EOFError, KeyboardInterrupt) as exc:
+    except (m.InstallError, OSError, ValueError, subprocess.SubprocessError, EOFError, KeyboardInterrupt) as exc:
         print('ERROR: ' + str(exc), file=sys.stderr); sys.exit(1)

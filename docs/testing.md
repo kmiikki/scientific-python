@@ -1,8 +1,65 @@
 # Testing and acceptance
 
-## 0.9.3 candidate acceptance
+## 0.9.4 development verification
 
-The finalization pass on Ubuntu 26.04 verified the CUDA 12.9 transition on an RTX 5060 Ti with NVIDIA driver 595.99.02. The locked plan had 85 links, 72 unlinks, 25 CUDA downgrades and no package removals. The final package inventory passed deep verification of all 639 records. Two Conda records used archive-relative Python paths. Their installed paths and payloads were verified against the approved archives, and the fallback now canonicalizes this record form.
+The installer tests use disposable package-manager roots and synthetic data. Validation of the full scientific environment and site-specific desktop or hardware checks use the separate [native acceptance checklist](release-checklist.md#native-acceptance-checklist).
+
+| Platform acceptance | Status |
+|---|---|
+| Windows 11 x64 / Windows PowerShell 5.1 | MANUAL VERIFICATION REQUIRED |
+| Ubuntu 24.04 LTS native acceptance | MANUAL VERIFICATION REQUIRED |
+| Ubuntu 26.04 LTS full desktop acceptance | MANUAL VERIFICATION REQUIRED |
+
+### Bounded development checks
+
+| Check | Status | Scope |
+|---|---|---|
+| CPU profile dependency resolution | PASS | Native Micromamba 2.10.0 online dry run on Ubuntu 26.04.1 LTS. It selected 587 records and covered all 45 direct defaults in 9.174 s. The plan included ReportLab 5.1.3, pypdf 7.2.0, Jinja2 3.1.6 and Spyder 6.1.9. This measured solving only. |
+| Optional CPU PyTorch dependency resolution | PASS | Native online dry run selected PyTorch 2.15.0, build `cpu_mkl_py314_hd89657c_102`, in 4.259 s. |
+| Ubuntu 26.04.1 package and runtime checks | PASS | Real conda-forge install in a disposable prefix selected 587 records and covered all 45 direct defaults. Cold native packaging took 133.7 s. After fixing launcher and invocation issues found during the run, the no-change Update took 7.535 s overall, including 4.1 s in Micromamba. The quick runtime check passed 11 imports, including ReportLab, pypdf and Jinja2. Launcher syntax and discovery passed and Diagnostics generated a report. Selected-prefix removal preserved the shared cache and fixture environment. A fresh warm-cache reinstallation passed end to end, with 6.3 s in Micromamba. |
+| Separate Ubuntu 26.04.1 Validation | PASS | Headless validation took 14.478 s. Deep package metadata and payload, Python identity, requested packages, PDF/HTML, FFmpeg video and the IPython kernel passed. Spyder desktop, Fontconfig with the desktop's cache and OpenCV HighGUI require graphical verification. |
+| Native installer package lifecycle | PASS | Real Micromamba transactions on a disposable root with inert packages covered the first installation of all 45 default names, Update, no-change Update, optional addition and removal, a manually added package, and preservation of a sibling Diranalyser fixture. |
+| Native Micromamba cancellation | PASS | Native Micromamba 2.10.0 returned success on declining a fixture plan without changing the environment history. A successful no-change operation wrote history. The installer uses native outcome and prefix evidence for recovery. |
+| CEP 46 fallback and hardware detection | PASS | Isolated Conda 26.10.0 and NVIDIA virtual packages 0.3.0 reported `__cuda=13.2` and `__cuda_arch=12.0` on the RTX 5060 Ti, in agreement with NVIDIA device reporting. A native `tzdata` probe, declined and accepted plan, and removal passed in the temporary prefix. Micromamba could not solve an inert package requiring `__cuda_arch >=12.0`; the hardware-verified Conda fallback installed it after its native approval. |
+| Windows launcher repair | PASS | PowerShell 7.4.6 verified 13 cases on disposable paths with mock WScript. Native Windows COM and desktop acceptance use the separate checklist. |
+| Generated Windows Long Path command | PASS | PowerShell 7.4.6 executed the generated command with inert registry providers. Verified the full registry path, setting name and value, a Unicode Home path with an apostrophe, the selected ordinary user SID in Home/Safe, the already-enabled case, and the shared-parent ACL boundary for an already-writable or existing Safe layout. The same test failed against 0.9.3 because the generated Set-ItemProperty command had no arguments. Native UAC and NTFS acceptance remain separate. |
+| Full Windows package duration | MANUAL VERIFICATION REQUIRED | Time the first install on the native target with its usual security and indexing settings. See the [earlier timing report](windows-update-recovery-performance.md). |
+
+### Package driver benchmark
+
+Ubuntu 26.04.1 LTS and Micromamba 2.10.0, using 45 inert archives named after the default packages. Each of five alternating direct and installer trials had an empty cache and read the same local fixture channel. Times are medians.
+
+| Timed operation | Seconds |
+|---|---:|
+| Direct native package operation | 0.1129 |
+| Installer package phase | 0.1168 |
+| Native portion of installer phase | 0.1131 |
+| Estimated frontend overhead | 0.0038 |
+| Separate deep package metadata and payload check | 0.0017 |
+
+The benchmark isolates the package driver and deep file checks. It excludes network downloads, application launchers and scientific or desktop validation. The native Windows acceptance checklist includes separate full-install timing.
+
+### Reproduce the development checks
+
+From a verified checkout on Ubuntu, with Micromamba on PATH:
+
+```bash
+python3 -B -m unittest discover -s tests -p test_linux_native.py -v
+python3 -B -m unittest discover -s tests -v
+python3 -B tools/audit_release.py
+```
+
+On Windows use `tests\verify_windows_powershell51.ps1` for the native PowerShell regression entry point. The [release checklist](release-checklist.md) covers ZIP verification and physical acceptance.
+
+Run **Diagnostics** for reports on the installation, configuration coverage, runtime and recovery state. **Validation** is the separate, deeper verification path. Run the foundational runtime checks independently of installation when evaluating a changed prefix. The Linux [functional suite](../linux/science-functional-check.py) accepts `--prefix`, `--configuration`, `--output` and `--cases` for focused checks. For actual Spyder editor, kernel, Debugger and Help operations on the desktop, see the [Spyder acceptance test](../tests/spyder_desktop_acceptance.py).
+
+The results below are historical. Reproduce earlier commands from the corresponding source revision. Current checks are listed above.
+
+## Historical acceptance
+
+### 0.9.3 candidate acceptance
+
+The finalization pass on Ubuntu 26.04 verified the CUDA 12.9 transition on an RTX 5060 Ti with NVIDIA driver 595.99.02. The locked plan had 85 links, 72 unlinks, 25 CUDA downgrades and no package removals. The final package inventory passed deep verification of all 639 records. Two Conda records used archive-relative Python paths. The 0.9.3 installer verified the installed paths and payloads against the approved archives and canonicalized this record form. The 0.9.4 package workflow leaves original manager records in place.
 
 The live prefix passed Spyder startup and IPython execution, OpenCV 5.1 Qt6 HighGUI and image thresholding, synchronized PyTorch 2.13.0 CUDA computation, and an NVCC 12.9.86 build and GPU execution using the prefix-local GCC and sysroot. Focused Python and PowerShell fixtures covered configuration migration, transaction identity, recovery and backend selection. Physical acceptance of this installer revision on Windows and Ubuntu 24.04 remains pending.
 
@@ -21,7 +78,7 @@ python3 -B tools/audit_release.py
 
 For physical Ubuntu GPU and desktop acceptance, use the functional test CLI's `--help` to select the prefix, active configuration, user font-cache copy and private JSON output. Run the separate Spyder desktop test with the selected Science interpreter. Its private profile drives the real editor, breakpoint, debugger step and continue, Help DOM, console and kernel restart. Confirm the application-menu and desktop launchers in the logged-in user session. Component outcomes before and after the normal Update, native platform limitations and the exact ZIP checksum are recorded in the accompanying local test report.
 
-## Unreleased reporting
+## Historical reporting verification
 
 See [Scientific Reporting and Document Generation](scientific-reporting.md) for the tested configurations, results and mandatory physical Linux and Windows acceptance.
 

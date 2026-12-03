@@ -81,7 +81,7 @@ def package_selection(prefix):
     return package_report_tools().coverage(manager.release(),manager.science_config.defaults(BUNDLE),metadata(prefix).values())
 
 
-def packages(prefix):
+def packages(prefix, quick=False):
     manager = policy_manager()
     config = manager.release()
     installed = metadata(prefix)
@@ -101,6 +101,11 @@ def packages(prefix):
     modules = [name for name in modules if aliases.get(name, name) in package_names]
     for package, module in tools.RELEASE_IMPORTS.items():
         if package in package_names: modules.append(module)
+    if quick:
+        quick_modules = {'numpy', 'scipy', 'pandas', 'cv2', 'matplotlib', 'IPython', 'ipykernel', 'spyder',
+                         'spyder_kernels', 'reportlab', 'pypdf', 'jinja2'}
+        modules = [name for name in modules if name in quick_modules]
+        command([prefix / 'bin/ffmpeg', '-version'], timeout=15)
     for name in modules:
         item={'package':aliases.get(name,name).lower(),'module':name,'status':'PASS'}
         try:
@@ -112,23 +117,23 @@ def packages(prefix):
             raise failure from exc
         imports.append(item)
     probes = {}
-    if {'numpy','numba'} <= package_names:
+    if not quick and {'numpy','numba'} <= package_names:
         import numpy as np
         import numba
         @numba.njit
         def total(values): return values.sum()
         require(total(np.arange(5)) == 10, 'Numba JIT failed');probes['numba_jit']=True
-    if 'pyarrow' in package_names:
+    if not quick and 'pyarrow' in package_names:
         import pyarrow as pa
         require(pa.array([1,2,3]).to_pylist()==[1,2,3], 'Arrow failed');probes['arrow_cpu']=True
-    if 'shapely' in package_names:
+    if not quick and 'shapely' in package_names:
         import shapely.geometry
         require(shapely.geometry.Point(0,0).buffer(1).area>3, 'GEOS failed');probes['geos']=True
     torch_requests = tools.PYTORCH_REQUESTS & package_names
     if torch_requests:
         backend = tools.pytorch_backend(config['ScientificPackages'])
         probes['pytorch'] = tools.pytorch_probe(torch_requests, backend)
-        if backend == 'cuda':
+        if backend == 'cuda' and not quick:
             probes['cuda_development'] = tools.cuda_compiler_probe(prefix, probes['pytorch']['compute_capability'])
         imports.extend({'package': name, 'module': 'torch', 'status': 'PASS'} for name in sorted(torch_requests))
     return dict(probes, imports=len(modules), package_selection=tools.coverage(config,defaults,installed.values(),imports), versions={name: installed[name]['version'] for name in ['python','opencv','ffmpeg','spyder']})
@@ -294,11 +299,11 @@ def startup_report(prefix):
     return startup.run(prefix, Path.home() / '.local/bin/science-spyder')
 
 
-def run_checks(prefix, use_kernel=False, gui_auto=False):
+def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
     report = {'schema': 4, 'checks': {}, 'hardware_camera': {'status': 'SKIP', 'reason': 'No hardware access requested'}}
     report['external_tools'] = {name: bool(shutil.which(name)) for name in ['v4l2-ctl', 'udevadm', 'mkvmerge', 'fuser', 'lsusb', 'strace', 'xrandr']}
     report['external_tools']['gnu_time'] = Path('/usr/bin/time').is_file()
-    selected = ['identity', 'packages', 'reporting', 'video_capabilities', 'videos']
+    selected = ['identity', 'packages'] if quick else ['identity', 'packages', 'reporting', 'video_capabilities', 'videos']
     if use_kernel:
         selected.append('kernel')
     startup = importlib.util.module_from_spec(startup_spec := importlib.util.spec_from_file_location('runtime_spyder_startup', BUNDLE / 'science_startup.py'))
@@ -312,8 +317,10 @@ def run_checks(prefix, use_kernel=False, gui_auto=False):
             with tempfile.TemporaryDirectory(prefix='science-probe-') as tmp:
                 env = os.environ.copy()
                 env.update(MPLCONFIGDIR=tmp, JUPYTER_CONFIG_DIR=tmp, IPYTHONDIR=tmp)
-                result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--prefix', str(prefix), '--stage', stage],
-                                        env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                args = [sys.executable, str(Path(__file__).resolve()), '--prefix', str(prefix), '--stage', stage]
+                if quick:
+                    args.append('--quick')
+                result = subprocess.run(args, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
                                         timeout=180 if stage in ['packages', 'reporting', 'kernel'] else 90)
                 if result.stderr:
                     print('[' + stage + '] ' + result.stderr, file=sys.stderr, end='', flush=True)
@@ -351,11 +358,12 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--kernel', action='store_true')
     parser.add_argument('--gui-auto', action='store_true')
+    parser.add_argument('--quick', action='store_true')
     parser.add_argument('--stage', choices=STAGES)
     args = parser.parse_args()
     if args.stage:
         try:
-            details = STAGES[args.stage](args.prefix)
+            details = packages(args.prefix, quick=args.quick) if args.stage == 'packages' else STAGES[args.stage](args.prefix)
             result = details if args.stage == 'reporting' else {'status': 'PASS', 'details': details}
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
@@ -366,7 +374,7 @@ def main():
         print('SCIENCE_RESULT=' + json.dumps(result), flush=True)
         # All probes and kernel resources have been explicitly closed above.
         os._exit(0 if result['status'] in ('PASS', 'SKIP') else 1)
-    report = run_checks(args.prefix, args.kernel, args.gui_auto)
+    report = run_checks(args.prefix, args.kernel, args.gui_auto, quick=args.quick)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

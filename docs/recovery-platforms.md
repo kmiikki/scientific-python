@@ -1,4 +1,6 @@
-# Recovery applicability by platform
+# Historical 0.9.3 recovery applicability by platform
+
+For the current package recovery model, see [Diagnostics and recovery](package-recovery.md). This document records the earlier behavior and the scope of its verification.
 
 The record integrity model distinguishes the package archive, the installed record, and the actual payload. A native success event is evidence of execution. Passing the postcheck requires a separate observation of the installed prefix. Restore a named backup only after validating its binding, permissions and the current state of every target.
 

@@ -64,6 +64,52 @@ def leases(prefix,proc):
     return result,warnings
 
 
+PACKAGE_COMMANDS = ('create', 'install', 'update', 'upgrade', 'remove', 'uninstall', 'run')
+
+
+def native_argument(args, short, long):
+    for index, value in enumerate(args):
+        if value in (short, long) and index + 1 < len(args):
+            return args[index + 1]
+        if value.startswith(long + '='):
+            return value.partition('=')[2]
+    return None
+
+
+def targeting_prefix(process, name, prefix):
+    """Detect same-user native CLI activity even before it opens a prefix file."""
+    if not name.startswith(('micromamba', 'mamba', 'conda', 'python')):
+        return False
+    try:
+        args = [os.fsdecode(arg) for arg in (process / 'cmdline').read_bytes().split(b'\0') if arg]
+        if not args:
+            return False
+        executable = Path(args[0]).name
+        conda_module = any(args[i:i + 2] == ['-m', 'conda'] for i in range(len(args) - 1))
+        if executable not in ('micromamba', 'mamba', 'conda') and not conda_module:
+            return False
+        if not any(arg in PACKAGE_COMMANDS for arg in args[1:]):
+            return False
+        cwd = Path(os.readlink(process / 'cwd'))
+        target = native_argument(args, '-p', '--prefix')
+        if target:
+            return within(str((cwd / target).resolve()), prefix)
+        environment = native_argument(args, '-n', '--name')
+        if not environment:
+            return False
+        root = native_argument(args, '-r', '--root-prefix')
+        if not root:
+            for variable in (process / 'environ').read_bytes().split(b'\0'):
+                if variable.startswith(b'MAMBA_ROOT_PREFIX='):
+                    root = os.fsdecode(variable.partition(b'=')[2])
+                    break
+        if root:
+            return within(str((cwd / root / 'envs' / environment).resolve()), prefix)
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return False
+
+
 def inspect(prefix,env=None,proc=Path('/proc'),own_pid=None):
     prefix=Path(prefix).absolute();env=os.environ if env is None else env;proc=Path(proc);own_pid=os.getpid() if own_pid is None else own_pid
     blocked=[];observations=[];activation=env.get('CONDA_PREFIX')
@@ -79,6 +125,8 @@ def inspect(prefix,env=None,proc=Path('/proc'),own_pid=None):
             if identity['uid']!=os.getuid() or identity['state']=='Z':continue
             name=(process/'comm').read_text().strip();evidence=[];unreadable=[]
             if active_leases.get(pid):evidence.append('verified active Bash lease')
+            if targeting_prefix(process, name, prefix):
+                evidence.append('native package manager targets science')
             try:
                 if within(os.readlink(process/'cwd'),prefix):evidence.append('working directory in selected prefix')
             except (FileNotFoundError,PermissionError):pass

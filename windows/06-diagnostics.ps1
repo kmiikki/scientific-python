@@ -41,10 +41,10 @@ if ($layout) {
     }
 }
 $report.collection_status='SUCCESS'
-$report.report_exit=0
+$report.report_exit=if($Deep -and ($report.package_database_status -cne 'PASS' -or $report.runtime_status -cne 'PASS')){1}else{0}
 # Allowlist only: no username, SID, hostname, full PATH, environment dump or raw logs.
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'diagnostics.json'),($report | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
 Write-Host "Redacted diagnostic files saved to: $OutputDirectory"
 
-# Reporting success is independent of a pre-upgrade runtime compliance FAIL.
-exit 0
+if($Deep){Write-Host ('Validation package database: '+$report.package_database_status+'; runtime: '+$report.runtime_status)}
+exit $report.report_exit

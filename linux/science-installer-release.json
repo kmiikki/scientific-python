@@ -1,5 +1,5 @@
 {
-  "InstallerVersion": "0.9.3",
+  "InstallerVersion": "0.9.4",
   "MicromambaVersion": "2.10.0",
   "MicromambaRelease": "2.10.0-0",
   "MicromambaArchive": "micromamba-linux-64.tar.bz2",
@@ -7,7 +7,7 @@
   "MicromambaExeSha256": "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd",
   "Python": "3.14",
   "Spyder": "6.1.8",
-  "OpenCV": "5.0.0",
+  "OpenCV": "5.1.0",
   "OpenCVMaxExclusive": "6",
   "FFmpeg": "9.0.2",
   "FFmpegMaxExclusive": "10",

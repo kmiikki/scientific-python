@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +19,7 @@ def load(name, path):
 
 bridge = load('bridge_test', 'shared/science_conda_bridge.py')
 manager = load('cuda_manager_test', 'linux/science-manager.py')
+records = load('cuda_records_test', 'shared/science_records.py')
 
 
 class CudaFallbackTests(unittest.TestCase):
@@ -30,25 +32,54 @@ class CudaFallbackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.verify_hardware({'virtual_pkgs': packages['virtual_pkgs'][:1]}, '13.2', '12.0')
 
-    def test_native_rows_must_match_verified_link_and_unlink_metadata(self):
-        prefix = Path('/tmp/test-science')
-        channel = 'https://conda.anaconda.org/conda-forge'
-        old = dict(name='sample', version='1.0', build='0', subdir='linux-64', sha256='0'*64)
-        new = dict(old, version='2.0', sha256='1'*64, url=channel+'/linux-64/sample-2.0-0.conda')
-        action = dict(name='sample', version='2.0', build_string='0', platform='linux-64',
-                      base_url=channel, dist_name='sample-2.0-0')
-        plan = dict(success=True, prefix=str(prefix), actions={'LINK':[action], 'FETCH':[new],
-                    'UNLINK':[dict(action, version='1.0')]})
-        actual = bridge.normalize(plan, prefix, [old])
-        self.assertEqual(actual['actions']['LINK'], [new])
-        self.assertEqual(actual['actions']['UNLINK'], [old])
-        with self.assertRaises(ValueError):
-            bridge.normalize(plan, prefix, [], [new])
-        with self.assertRaises(ValueError):
-            bridge.normalize(plan, prefix, [old], [dict(new, sha256='2'*64)])
-        action['base_url'] = 'https://other.invalid/channel'
-        with self.assertRaises(ValueError):
-            bridge.normalize(plan, prefix, [old])
+    def test_native_fallback_inherits_io_and_disables_auto_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            request = work / 'request.json'
+            request.write_text(json.dumps({
+                'prefix': str(work / 'root/envs/science'), 'channels': ['conda-forge'],
+                'work': str(work), 'cache': str(work / 'root/pkgs'), 'driver': '13.2',
+                'architecture': '12.0', 'specs': ['pytorch-gpu'], 'existing': True,
+                'dry_run': False,
+            }))
+            info = {'virtual_pkgs': [['__cuda', '13.2', '0'], ['__cuda_arch', '12.0', '0']]}
+            hardware = subprocess.CompletedProcess([], 0, json.dumps(info))
+            native_return = subprocess.CompletedProcess([], 9)
+            with patch.dict(bridge.os.environ, {
+                    'CONDA_ALWAYS_YES': 'true', 'CONDA_OVERRIDE_CUDA': '99.9',
+                    'CONDA_OVERRIDE_CUDA_ARCH': '99.9', 'CONDA_JSON': 'true'}):
+                with patch.object(bridge.subprocess, 'run', side_effect=[hardware, native_return]) as run:
+                    if bridge.os.name == 'posix':
+                        with patch.object(bridge.os, 'execvpe') as execute:
+                            bridge.main(request)
+                        _, command, env = execute.call_args.args
+                        self.assertEqual(run.call_count, 1)
+                    else:
+                        self.assertEqual(bridge.main(request), 9)
+                        command, = run.call_args.args
+                        env = run.call_args.kwargs['env']
+                        self.assertEqual(run.call_args.kwargs, {'env': env})
+            self.assertEqual(env['CONDA_ALWAYS_YES'], 'false')
+            self.assertEqual(env['CONDA_PKGS_DIRS'], str(work / 'root/pkgs'))
+            self.assertEqual(env['CONDA_CHANNEL_PRIORITY'], 'strict')
+            self.assertNotIn('CONDA_OVERRIDE_CUDA', env)
+            self.assertNotIn('CONDA_OVERRIDE_CUDA_ARCH', env)
+            self.assertNotIn('CONDA_JSON', env)
+            self.assertIn('install', command)
+            self.assertNotIn('-y', command)
+            self.assertNotIn('--json', command)
+            self.assertEqual(command[-1], 'pytorch-gpu')
+
+    def test_fallback_probe_and_removal_use_supported_native_flags(self):
+        create = bridge.args('test-prefix', ['conda-forge'], existing=False, dry_run=True)
+        self.assertEqual(create[0], 'create')
+        self.assertIn('--no-default-packages', create)
+        self.assertEqual(create[-2:], ['--dry-run', '--json'])
+        remove = bridge.args('test-prefix', ['conda-forge'], existing=True, operation='remove')
+        self.assertEqual(remove[0], 'remove')
+        self.assertIn('--override-channels', remove)
+        self.assertNotIn('--strict-channel-priority', remove)
+        self.assertNotIn('--force', remove)
 
     def test_owned_tool_and_work_removed_without_touching_sibling(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,18 +96,33 @@ class CudaFallbackTests(unittest.TestCase):
             self.assertFalse(path.exists())
             self.assertTrue(other.is_dir())
 
-    def test_conda_noarch_paths_preserve_installed_inventory_and_digests(self):
-        for root in ('lib/python3.14', 'Lib'):
-            installed=f'{root}/site-packages/sample/a.py'
-            digest='f'*64
-            row={'noarch':'python','files':[installed], 'paths_data':{'paths':[
-                {'_path':'site-packages/sample/a.py','path_type':'hardlink','sha256_in_prefix':digest}]}}
-            result=bridge.canonical_installed_paths(row)
-            self.assertEqual(result['paths_data']['paths'],[
-                {'_path':installed,'path_type':'hardlink','sha256_in_prefix':digest}])
-            self.assertIs(bridge.canonical_installed_paths(result),result)
-            with self.assertRaises(ValueError):
-                bridge.canonical_installed_paths({**row,'files':['bin/unrelated']})
+    def test_conda_noarch_paths_are_checked_without_rewriting_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            meta = prefix / 'conda-meta'
+            meta.mkdir()
+            (meta / 'history').touch()
+            for layout in ('lib/python3.14', 'Lib'):
+                with self.subTest(layout=layout):
+                    installed = f'{layout}/site-packages/sample/a.py'
+                    payload = prefix / installed
+                    payload.parent.mkdir(parents=True)
+                    payload.write_text('fixture')
+                    row = {'name': 'sample', 'version': '1.0', 'build': '0',
+                           'subdir': 'noarch', 'sha256': 'c' * 64, 'noarch': 'python',
+                           'files': [installed], 'paths_data': {'paths': [
+                               {'_path': 'site-packages/sample/a.py', 'path_type': 'hardlink',
+                                'sha256_in_prefix': records.sha(payload)}]}}
+                    record = meta / 'sample-1.0-0.json'
+                    record.write_text(json.dumps(row))
+                    before = record.read_bytes()
+                    self.assertEqual(records.scan(prefix, deep=True)['status'], 'PASS')
+                    self.assertEqual(record.read_bytes(), before)
+                    payload.write_text('modified')
+                    self.assertEqual(records.scan(prefix, deep=True)['counts'], {'modified': 1})
+                    row['files'] = ['bin/unrelated']
+                    record.write_text(json.dumps(row))
+                    self.assertEqual(records.scan(prefix, deep=True)['counts'], {'invalid_record': 1})
 
     def test_cuda_host_hook_respects_explicit_compiler(self):
         with tempfile.TemporaryDirectory(prefix='science host ') as tmp:

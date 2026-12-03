@@ -26,8 +26,12 @@ function Get-ScienceOwnedMicromambaSignature {
     if(@($inventory.Problems).Count){throw 'The Micromamba inventory is incomplete.'}
     Assert-ScienceRemovalResources $inventory $Layout.Root $Layout.Micromamba
     foreach($other in $inventory.Roots){
-        if($other.Root -ine $Layout.Root -and
-            ($other.Layout.Micromamba -ieq $Layout.Micromamba -or (Test-PathWithin $Layout.Micromamba $other.Root))){
+        if($other.Root -ieq $Layout.Root){
+            if($other.Unknown){throw 'The selected directory contains environment entries that could not be verified.'}
+            if($other.Environments){
+                throw ('The selected directory still contains environments that use Micromamba: ' + ($other.Environments -join ', '))
+            }
+        } elseif($other.Layout.Micromamba -ieq $Layout.Micromamba -or (Test-PathWithin $Layout.Micromamba $other.Root)){
             throw "Another Micromamba directory uses or contains this executable: $($other.Root)"
         }
     }
@@ -45,8 +49,7 @@ try {
     Write-Host $layout.Micromamba
     Write-Host 'Micromamba directory:'
     Write-Host $layout.Root
-    Write-Host 'This Micromamba may also manage other Python environments.'
-    Write-Host 'All environments and package caches will be preserved.'
+    Write-Host 'The package cache and directory will be preserved.'
     if((Read-Host 'Remove this Micromamba executable? [y/N]').Trim() -notmatch '^(?i:y|yes)$'){
         Write-Host 'Micromamba removal cancelled.'
         exit 0

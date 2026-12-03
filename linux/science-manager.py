@@ -52,12 +52,6 @@ safety = importlib.util.module_from_spec(_safety_spec)
 _safety_spec.loader.exec_module(safety)
 InstallError = safety.SafetyError
 
-_tx_spec = importlib.util.spec_from_file_location('science_transaction', BUNDLE / 'science_transaction.py')
-tx = importlib.util.module_from_spec(_tx_spec)
-_tx_spec.loader.exec_module(tx)
-tx.TransactionError = InstallError
-
-
 processes = helper('processes')
 desktop_tools = helper('desktop')
 lifecycle = helper('lifecycle')
@@ -66,13 +60,18 @@ _bridge_spec = importlib.util.spec_from_file_location(
     'science_conda_bridge', science_config.shared(BUNDLE) / 'science_conda_bridge.py')
 conda_bridge = importlib.util.module_from_spec(_bridge_spec)
 _bridge_spec.loader.exec_module(conda_bridge)
+conda_torch_names = frozenset({'pytorch', 'pytorch-cpu', 'pytorch-gpu'})
 
 
 class OperationBlocked(InstallError):
     pass
 
 
-_HELD_LOCKS = set()
+class OperationDeclined(InstallError):
+    pass
+
+
+_HELD_LOCKS = {}
 
 
 class UsageBlocked(InstallError):
@@ -102,7 +101,6 @@ def version(text):
 
 def specs(config):
     science_config.require_workflow(config)
-    # One MatchSpec per package. check_plan enforces the installed media floor.
     return list(config['ScientificPackages'])
 
 
@@ -111,13 +109,22 @@ def spec_name(value):
 
 
 def records(prefix):
+    """Read package identities and history without scanning the payload or rewriting records."""
+    meta = Path(prefix) / 'conda-meta'
+    safety.plain_path(meta)
+    history = meta / 'history'
+    safety.plain_path(history)
+    if not history.is_file() or not meta.is_dir():
+        raise InstallError('Missing Conda package database or history.')
     result = {}
-    for file in (Path(prefix) / 'conda-meta').glob('*.json'):
-        record = json.loads(file.read_text(encoding='utf-8'))
-        if record.get('name'):
-            if record['name'] in result:
-                raise InstallError('Duplicate installed package records: ' + record['name'])
-            result[record['name']] = record
+    for file in meta.glob('*.json'):
+        record = record_check.read_object(file)
+        fields = [record.get(key) for key in ('name', 'version', 'build')]
+        if (not all(isinstance(value, str) and record_check.TOKEN.fullmatch(value) for value in fields)
+                or record.get('subdir') not in ('linux-64', 'noarch')
+                or file.name != '-'.join(fields) + '.json' or fields[0] in result):
+            raise InstallError('Invalid or duplicate installed package record: ' + file.name)
+        result[fields[0]] = record
     return result
 
 
@@ -146,50 +153,37 @@ def history_specs(prefix):
     return requested if seen else None
 
 
-def check_plan(plan, before, config, explicit=None):
+def check_plan(plan, before, config):
     if not plan.get('success'):
-        raise InstallError('No compatible conda-forge solution. No package changes started.')
+        raise InstallError('No compatible package solution.')
     after = dict(before)
     actions = plan.get('actions') or {}
-    links = {r['name']: r for r in actions.get('LINK', [])}
-    removed = {r['name'] for r in actions.get('UNLINK', [])}
-    for name in removed:
-        after.pop(name, None)
-    after.update(links)
-    required = {spec_name(s) for s in specs(config)}
-    missing = required - set(after)
+    for entry in actions.get('UNLINK', ()):
+        after.pop(entry['name'], None)
+    after.update({entry['name']: entry for entry in actions.get('LINK', ())})
+    missing = {spec_name(spec) for spec in specs(config)} - after.keys()
     if missing:
-        raise InstallError('Incomplete plan: missing ' + ', '.join(sorted(missing)))
-    for name, key, major, build in [('opencv', 'OpenCV', 5, 'qt6'), ('ffmpeg', 'FFmpeg', 9, 'gpl')]:
+        raise InstallError('Requested packages missing: ' + ', '.join(sorted(missing)))
+    for name, key, major, variant in [('opencv', 'OpenCV', 5, 'qt6'), ('ffmpeg', 'FFmpeg', 9, 'gpl')]:
         record = after[name]
-        v = version(record['version'])
-        floor = max(version(config[key]), version(before[name]['version']) if name in before else (0,))
-        if v[0] != major or v < floor:
-            raise InstallError('Refusing downgrade or wrong major version of ' + name + '.')
-        if not record.get('build', record.get('build_string', '')).startswith(build):
-            raise InstallError('Wrong native variant for ' + name + '.')
+        if (version(record['version'])[0] != major or version(record['version']) < version(config[key])
+                or not record.get('build', record.get('build_string', '')).startswith(variant)):
+            raise InstallError('Incorrect version or build for ' + name + '.')
     if version(after['python']['version'])[:2] != version(config['Python'])[:2]:
         raise InstallError('Python 3.14 is required.')
-    if version(after['spyder']['version']) != version(config['Spyder']):
-        raise InstallError('Incorrect Spyder version.')
+    spyder = version(after['spyder']['version'])
+    if spyder < version(config['Spyder']) or spyder[0] != version(config['Spyder'])[0]:
+        raise InstallError('Incompatible Spyder version.')
     abi = after['python_abi'].get('build', after['python_abi'].get('build_string', ''))
     if not abi.endswith('_cp' + config['Python'].replace('.', '')):
         raise InstallError('Ordinary GIL CPython ABI is required.')
     if after['apache-arrow-proc'].get('build', after['apache-arrow-proc'].get('build_string')) != 'cpu':
         raise InstallError('CPU Arrow is required.')
-    torch_backend = science_config.pytorch_backend(config['ScientificPackages'])
-    if torch_backend == 'conflicting':
-        raise InstallError('The PyTorch requests specify conflicting backends.')
-    if torch_backend in ('cpu', 'cuda'):
+    backend = science_config.pytorch_backend(config['ScientificPackages'])
+    if backend in ('cpu', 'cuda'):
         torch = after.get('pytorch', {})
-        build = torch.get('build', torch.get('build_string', ''))
-        if not build.startswith(torch_backend):
-            raise InstallError('The solver did not select the requested PyTorch backend: ' + torch_backend.upper())
-    truly_removed = removed - set(links)
-    protected = (set(before) if explicit is None else explicit) - required
-    blocked = truly_removed & protected
-    if blocked:
-        raise InstallError('Refusing removal of user packages: ' + ', '.join(sorted(blocked)))
+        if not torch.get('build', torch.get('build_string', '')).startswith(backend):
+            raise InstallError('Incorrect PyTorch build for the requested ' + backend.upper() + ' profile.')
     return after
 
 
@@ -248,9 +242,8 @@ def guard_root(root, home=None, allow_new=False, existing=False, *, writable=Tru
         if not existing and read_state(root).get('managed_by') != 'scientific-python-ubuntu':
             raise InstallError('Existing unmanaged root: select Existing mode.')
         for child in ['bin', 'pkgs', 'envs', 'tmp', 'share', 'envs/science', '.scientific-python-installer-state',
-                      '.science-installer.lock', '.science-attempt.json', '.science-update-plan.json',
-                      'science-runtime.json', 'science-diagnostics.json', 'science-packages.json',
-                      'envs/science/conda-meta', '.science-transactions', '.science-startup', '.science-shells', 'science-removal.json', 'science-other-environments.json', 'science-spyder-startup.json', 'science-fontconfig-repair.json', '.science-root-owner.json', '.science-env-owner.json', '.science-launchers.json', '.science-launch', 'science-launch-context.json']:
+                      '.science-installer.lock', 'science-runtime.json', 'science-diagnostics.json',
+                      'envs/science/conda-meta', '.science-startup', '.science-shells', 'science-removal.json', 'science-spyder-startup.json', 'science-fontconfig-repair.json', '.science-root-owner.json', '.science-env-owner.json', '.science-launchers.json', '.science-launch', 'science-launch-context.json']:
             target = root / child
             if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
                 raise InstallError('A managed path is symlinked or points outside the selected root.')
@@ -482,7 +475,7 @@ def owned_science(root):
         raise InstallError('Environment ownership receipt has a different root, prefix or scope.')
     phase = receipt.get('phase')
     executable = receipt.get('micromamba_exe')
-    if phase not in ('download', 'transaction', 'installed', 'migration') or not isinstance(executable, str) or not Path(executable).is_absolute():
+    if phase not in ('download', 'transaction', 'installed', 'migration', 'creating', 'updating') or not isinstance(executable, str) or not Path(executable).is_absolute():
         raise InstallError('Environment ownership receipt has an invalid phase or executable path.')
     if not prefix.exists():
         return phase != 'migration'  # Migration never authorizes a different/absent prefix.
@@ -510,7 +503,7 @@ def owned_science(root):
             paths.add(str(item.relative_to(prefix)))
         history = prefix / 'conda-meta/history'
         return paths <= allowed and (not history.exists() or ownership_file(history, package_metadata=True) == b'')
-    if has_marker:
+    if has_marker or receipt.get('native_schema') == 1:
         return True
     if phase != 'installed':
         raise InstallError('Interrupted Science transaction lacks its directory ownership marker.')
@@ -524,76 +517,35 @@ def guard_science(root):
         raise InstallError('Science ownership is unverified. A matching .science-env-owner.json receipt is required; the environment was preserved.')
 
 
-def approve_plan(plan, before, after):
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    while True:
-        answer = input('Apply these package changes? [y/N/full]: ').strip().lower()
-        if answer == 'full':
-            print(json.dumps(plan, indent=2)); continue
-        return answer == 'y'
+def lock_key(root):
+    return os.getpid(), threading.get_ident(), str(Path(root).absolute())
 
-
-def plan_summary(plan, before):
-    actions = plan.get('actions') or {}
-    links = {r['name']: r for r in actions.get('LINK', [])}
-    unlinks = {r['name']: r for r in actions.get('UNLINK', [])}
-    counts = dict(install=0, upgrade=0, downgrade=0, remove=0, rebuild=0)
-    for name, record in links.items():
-        if name not in before:
-            counts['install'] += 1
-        elif version(record['version']) > version(before[name]['version']):
-            counts['upgrade'] += 1
-        elif version(record['version']) < version(before[name]['version']):
-            counts['downgrade'] += 1
-        else:
-            counts['rebuild'] += 1
-    counts['remove'] = len(set(unlinks) - set(links))
-    for key in ['install', 'upgrade', 'downgrade', 'remove', 'rebuild']:
-        print('Packages to {:9}: {}'.format(key, counts[key]))
-    fetch = actions.get('FETCH')
-    counts['download_bytes'] = sum(r.get('size', 0) or 0 for r in fetch) if fetch is not None else None
-    print('Download size         : ' + ('{:.1f} MiB'.format(counts['download_bytes'] / 1048576) if counts['download_bytes'] is not None else 'not provided by solver'))
-    return counts
 
 @contextlib.contextmanager
 def locked(root, reuse=False):
-    key = (os.getpid(), threading.get_ident(), str(Path(root).absolute()))
+    import fcntl
+    key = lock_key(root)
     if reuse and key in _HELD_LOCKS:
         yield
         return
     path = Path(root) / '.science-installer.lock'
     safety.plain_path(path, missing=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-    with os.fdopen(fd, 'a+b') as stream:
-        if os.name == 'nt':
-            import msvcrt
-            stream.seek(0)
-            if os.fstat(stream.fileno()).st_size == 0:
-                stream.write(b'\0'); stream.flush()
-            stream.seek(0)
-            try:
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise OperationBlocked('BLOCKED: another installation/removal holds the live kernel lock. Wait for it to finish, then Recheck. A leftover unlocked lock file is reused safely; do not delete a live lock.') from exc
-            _HELD_LOCKS.add(key)
-            try:
-                yield
-            finally:
-                _HELD_LOCKS.discard(key)
-                stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise OperationBlocked('BLOCKED: another installation/removal holds the live kernel lock. Wait for it to finish, then Recheck. A leftover unlocked lock file is reused safely; do not delete a live lock.') from exc
-            _HELD_LOCKS.add(key)
-            try:
-                yield
-            finally:
-                _HELD_LOCKS.discard(key)
-                fcntl.flock(stream, fcntl.LOCK_UN)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise InstallError('Unsafe installer lock ownership or permissions.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise OperationBlocked('Another installer operation holds the lock. Wait for it to finish and recheck.') from exc
+        _HELD_LOCKS[key] = fd
+        try:
+            yield
+        finally:
+            _HELD_LOCKS.pop(key)
+    finally:
+        os.close(fd)
 
 
 def platform_guard():
@@ -603,8 +555,6 @@ def platform_guard():
     os_release = platform.freedesktop_os_release()
     if os_release.get('ID') != 'ubuntu' or os_release.get('VERSION_ID') not in ['24.04', '26.04']:
         raise InstallError('Only Ubuntu 24.04/26.04 LTS is supported.')
-    if not os.environ.get('USER', '').isascii() or not os.environ.get('USER'):
-        raise InstallError('ASCII usernames are required.')
 
 
 def bootstrap(root, config, home=None, fetch=None):
@@ -650,7 +600,7 @@ def bootstrap(root, config, home=None, fetch=None):
     return True
 
 
-def run_process(argv, env=None, timeout=1800):
+def run_process(argv, env=None, timeout=None):
     return subprocess.run([str(a) for a in argv], env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', timeout=timeout)
 
@@ -690,35 +640,6 @@ def isolated_env(root, mm, home=None):
                CONDA_PKGS_DIRS=str(Path(root) / 'pkgs'), TMPDIR=str(Path(root) / 'tmp'))
     if home is not None: env['HOME'] = str(home)
     return env
-
-
-def approved_metadata(actual, approved):
-    fields = ['fn', 'url', 'channel', 'depends', 'constrains', 'noarch', 'build_number', 'license', 'size', 'md5', 'timestamp', 'track_features']
-    updated = dict(actual)
-    for field in fields:
-        if field in approved:
-            value = approved[field]
-            if field in ['depends', 'constrains'] and value is None: value = []
-            if field == 'noarch' and value is None: updated.pop(field, None)
-            else: updated[field] = value
-    return updated
-
-
-def restore_approved_metadata(lock, prefix):
-    # @EXPLICIT carries identity/checksum, not channel dependency/hotfix metadata.
-    # Keep native file/link records, restore the approved repodata for linked pkgs.
-    linked = {r['name']: r for r in lock['approved_plan'].get('actions', {}).get('LINK', [])}
-    restored = 0
-    for path in (prefix / 'conda-meta').glob('*.json'):
-        actual = safety.json_regular(path)
-        approved = linked.get(actual.get('name'))
-        if approved is None: continue
-        if tx.identity(actual) != tx.identity(approved):
-            raise InstallError('Cannot restore metadata for an unexpected package: ' + str(actual.get('name')))
-        updated = approved_metadata(actual, approved)
-        if updated != actual:
-            atomic_bytes(path, (json.dumps(updated, indent=2) + '\n').encode()); restored += 1
-    return restored
 
 
 def has_nvidia_device(runner=None, env=None):
@@ -774,7 +695,8 @@ def cuda_solver_settings(mm, root, runner, env):
         if verified.get('__cuda_arch') != native.get('__cuda_arch'):
             raise InstallError('Micromamba returned a CUDA architecture different from the verified hardware.')
     major, minor = map(int, driver_version.split('.'))
-    print(f'NVIDIA driver CUDA {driver_version}; minimum detected GPU compute capability {gpu_arch}.', flush=True)
+    print(f'NVIDIA driver {releases[0]} reports CUDA {driver_version}; GPU compute capabilities: '
+          f'{", ".join(item.strip() for item in capabilities)} (minimum {gpu_arch}).', flush=True)
     if overrides:
         print('Using verified hardware values in Micromamba subprocesses: ' +
               ', '.join(f'{key}={value}' for key, value in overrides.items()), flush=True)
@@ -794,9 +716,8 @@ def assert_cuda_solution(after, settings):
         raise InstallError('The planned CUDA packages lack a runtime version record.')
     if version(toolkit) < version(settings['runtime_limit']):
         return False
-    if (not settings['minor_limit'] or version(toolkit) >= version(settings['minor_limit']) or
-            not re.fullmatch(r'https://conda\.anaconda\.org/conda-forge/(?:linux-64|noarch)/cuda-version-[^/?#]+',
-                             runtime.get('url', '')) or '__cuda >=13' not in runtime.get('constrains', [])):
+    if (not settings['minor_limit'] or version(toolkit)[0] != version(settings['driver'])[0]
+            or version(toolkit) >= version(settings['minor_limit'])):
         raise InstallError('The planned CUDA runtime exceeds the verified driver capability.')
     return True
 
@@ -814,100 +735,81 @@ def cuda_runtime_conflict(result):
 
 
 def transaction_state(root):
-    """Read the current package journal without using Science Python or modifying the root."""
+    """Classify an owned prefix using its early receipt and readable package metadata."""
     root = Path(root)
-    path = root / '.science-attempt.json'
-    fields = dict(transaction_state='not_started', package_changes_started=False,
-                  repair_required=False, environment_changed='no', observed_packages='unknown',
-                  postcheck='not_run')
-    ambiguous = dict(fields, transaction_state='uncertain', package_changes_started=True,
-                     repair_required=True, environment_changed='possible')
+    prefix = root / 'envs/science'
+    if not os.path.lexists(prefix):
+        return {'environment_state': 'absent', 'repair_required': False}
     try:
-        # A receipt survives an abrupt exit even if older installers did not
-        # write a journal, or a later failed preflight replaced that journal.
-        receipt = root / '.science-env-owner.json'
-        in_transaction = receipt.exists() and safety.json_regular(receipt).get('phase') == 'transaction'
-        if not os.path.lexists(path):
-            return ambiguous if in_transaction else fields
-        row = safety.json_regular(path)
-        if row.get('status') == 'repair_started':
-            return ambiguous
-        phase = row.get('transaction_state')
-        if phase in ('not_started', 'started', 'failed', 'uncertain', 'completed_unverified',
-                     'completed_postcheck_failed', 'completed'):
-            if phase in ('completed', 'not_started') and in_transaction:
-                return ambiguous
-            if phase == 'completed' and row.get('postcheck') != 'passed':
-                return ambiguous
-            observed = row.get('observed_packages', 'unknown')
-            changed = row.get('environment_changed', 'no' if phase == 'not_started' else 'possible')
-            checked = row.get('postcheck', 'not_run')
-            if (observed not in ('before', 'after', 'partial', 'unknown')
-                    or changed not in ('yes', 'no', 'possible') or checked not in ('not_run', 'pending', 'passed', 'failed')):
-                return ambiguous
-            return dict(fields, transaction_state=phase, package_changes_started=phase != 'not_started',
-                        repair_required=phase not in ('completed', 'not_started') or row.get('repair_required') is True,
-                        environment_changed=changed, observed_packages=observed, postcheck=checked)
-        if phase is not None:
-            return ambiguous
-        if row.get('status') == 'packages_updated' and not in_transaction:
-            return dict(fields, transaction_state='completed', package_changes_started=True,
-                        environment_changed='yes', observed_packages='after', postcheck='passed')
-        precommit = ('preflight', 'preflight_failed', 'cancelled', 'packages_already_current',
-                     'staging_approved_archives', 'locked_preflight_failed')
-        if row.get('status') in precommit and row.get('package_changes_started') is False and not in_transaction:
-            return fields
-        return ambiguous
+        if not owned_science(root):
+            return {'environment_state': 'unmanaged', 'repair_required': True}
+        receipt = ownership_json(root / '.science-env-owner.json')
     except (OSError, ValueError, InstallError):
-        return ambiguous
+        return {'environment_state': 'unmanaged', 'repair_required': True}
+    phase = receipt['phase']
+    if phase in ('download', 'creating'):
+        state = 'create_interrupted'
+    else:
+        try:
+            current = records(prefix)
+        except (OSError, ValueError, InstallError):
+            current = None
+        if not current:
+            state = 'invalid_package_database'
+        elif phase in ('transaction', 'updating'):
+            state = 'update_interrupted'
+        else:
+            state = 'ready'
+            if not receipt.get('native_schema') and (root / '.science-attempt.json').is_file():
+                with contextlib.suppress(OSError, ValueError, InstallError):
+                    old = safety.json_regular(root / '.science-attempt.json')
+                    if old.get('status') == 'repair_started' or (old.get('package_changes_started') is True
+                            and old.get('transaction_state') != 'completed' and old.get('status') != 'packages_updated'):
+                        state = 'update_interrupted'
+    return {'environment_state': state, 'repair_required': state != 'ready'}
 
 
-def observed_package_state(prefix, lock):
-    """Record identities are evidence only. A matching set cannot prove payload rollback."""
-    try:
-        def identities(rows):
-            return sorted(tuple(item[key] for key in tx.FIELDS) for item in map(tx.identity, rows))
-        actual = identities(safety.json_regular(path) for path in (prefix / 'conda-meta').glob('*.json'))
-        for label in ('after', 'before'):
-            if actual == identities(lock[label]):
-                return label
-        return 'partial'
-    except (InstallError, OSError, ValueError, AttributeError):
-        return 'unknown'
+def legacy_inventory(root):
+    root = Path(root)
+    evidence = []
+    for pattern in ('.science-attempt.json', '.science-update-plan.json', '.science-transactions',
+                    '.science-*-backup*', '.science-record-repair*', 'science-transaction-*'):
+        evidence.extend(str(path.relative_to(root)) for path in root.glob(pattern))
+    return sorted(set(evidence))
 
 
-def clean_transaction_work(directory):
-    """Remove only our disposable inputs, cache and HOME; retain sealed audit files."""
-    if not os.path.lexists(directory):
-        return
-    safety.plain_path(directory)
-    if any(point == directory or point.is_relative_to(directory) for point in safety.mount_points()):
-        raise InstallError('Mounted directory inside transaction work. Inspect before cleanup.')
-    if not shutil.rmtree.avoids_symlink_attacks:
-        raise InstallError('Safe transaction cleanup is unavailable.')
-    shutil.rmtree(directory)
+def legacy_disposable(root):
+    """Only a verified old installer work directory is eligible for cleanup."""
+    base = root / '.science-transactions'
+    if not base.is_dir() or base.is_symlink():
+        return []
+    ownership = {'managed_by': safety.PRODUCT, 'root': str(root), 'scope': 'locked-transactions'}
+    if not (base / '.owner.json').is_file() or ownership_json(base / '.owner.json') != ownership:
+        return []
+    targets = []
+    for entry in sorted(base.iterdir()):
+        work = entry / 'work'
+        if (not re.fullmatch('[a-f0-9]{64}', entry.name) or entry.is_symlink()
+                or not work.is_dir() or work.is_symlink()):
+            continue
+        with contextlib.suppress(OSError, ValueError, InstallError):
+            evidence = ownership_json(entry / 'approved-lock.json')
+            if fingerprint(evidence) == entry.name and evidence.get('prefix') == str(root / 'envs/science'):
+                targets.append(work)
+    return targets
 
 
-def discard_interrupted_staging(root, transaction_base):
-    # A kill before native launch may leave a disposable cache even if the
-    # next solve chooses a different lock. Never follow a journal-supplied path.
-    attempt = root / '.science-attempt.json'
-    if not attempt.exists():
-        return
-    row = safety.json_regular(attempt)
-    if (row.get('package_changes_started') is not False or not row.get('lock_file')
-            or row.get('status') not in ('staging_approved_archives', 'not_started')):
-        return
-    lock_path = Path(row.get('lock_file', ''))
-    directory = lock_path.parent
-    if (lock_path.name != 'approved-lock.json' or directory.parent != transaction_base
-            or not re.fullmatch('[a-f0-9]{64}', directory.name)):
-        raise InstallError('Invalid interrupted staging receipt. Inspect Diagnostics before retrying.')
-    lock = safety.json_regular(lock_path)
-    if lock.get('schema') == 2:
-        if tx.digest(lock) != directory.name or lock.get('prefix') != str(root / 'envs/science'):
-            raise InstallError('Interrupted staging lock is inconsistent.')
-        clean_transaction_work(directory / 'work')
+def cleanup_legacy(root, targets, home=None):
+    with locked(root, reuse=True):
+        guard_root(root, home, existing=True)
+        prefix = root / 'envs/science'
+        if using_science(prefix):
+            raise_busy(prefix)
+        if transaction_state(root)['environment_state'] not in ('ready', 'absent') or legacy_disposable(root) != targets:
+            raise InstallError('Legacy work still needs review or cleanup targets changed. Evidence was preserved.')
+        plans = [safety.tree_plan(path) for path in targets]
+        for plan in plans:
+            safety.remove_tree(plan)
 
 
 # PyTorch brings some compiler executables transitively. The target headers,
@@ -917,392 +819,243 @@ CUDA_DEVELOPMENT = ('cuda-nvcc-tools', 'cuda-nvcc-dev_linux-64',
 CUDA_129_HOST = ('gxx_linux-64=14.4', 'sysroot_linux-64=2.39')
 
 
-def prefer_no_downgrades(initial, before, argv, env, runner):
-    """Retry a normal Update with temporary floors for observed downgrades."""
-    plan = initial
-    floors = {}
-    original = tx.signature(initial)
-    removals = original['UNLINK'].keys() - original['LINK'].keys()
-    while True:
-        actions = tx.signature(plan)
-        lower = {}
-        for name, row in actions['LINK'].items():
-            if name in before and row['version'] != before[name]['version']:
-                # Use the same reviewed numeric version comparison as the preview.
-                if version(row['version']) < version(before[name]['version']):
-                    lower[name] = before[name]['version']
-        if not lower:
-            if floors:
-                if (actions['UNLINK'].keys() - actions['LINK'].keys()) - removals:
-                    print('The alternative introduces additional removals. Review the initial plan.')
-                    return initial
-                plan['temporary_version_floors'] = floors
-                print('Selected a compatible update without version downgrades.')
-            return plan
-        if lower.keys() & floors.keys():
-            raise InstallError('Solver returned a downgrade that violates a temporary version floor.')
-        floors.update(lower)
-        specs = [name + '>=' + floors[name] for name in sorted(floors)]
-        print('Checking an update without downgrades: ' + ', '.join(specs), flush=True)
-        result = runner([*argv, *specs, '--dry-run'], env=env)
-        plan = parse_plan(result.stdout)
-        if result.returncode or not plan.get('success'):
-            if plan.get('success') is False and plan.get('solver_problems'):
-                print('The current constraints require a downgrade. Review the original plan before applying it.')
-                return initial
-            raise InstallError('Unable to verify the alternative solver result; no transaction started.')
-        tx.assert_prefix(plan, argv[argv.index('-p') + 1], 'Alternative solver')
+def native_command(mm, root, prefix, operation, channels, freeze=False, repair=False):
+    command = [mm, operation, '--no-rc', '-r', root, '-p', prefix]
+    if operation == 'remove':
+        return [*command, '--no-prune-deps']
+    command += ['--override-channels', '--strict-channel-priority', '--no-pyc', '--no-allow-uninstall']
+    if operation == 'update':
+        command.append('--no-prune-deps')
+    if freeze:
+        command.append('--freeze-installed')
+    if repair:
+        command.append('--force-reinstall')
+    for channel in channels:
+        command.extend(('-c', channel))
+    return command
 
 
-def sync(root, config, runner=run_process, home=None, mm=None, existing=False, reviewer=None, progress=None, fetch=None, activity=None):
-    root = guard_root(root, home, existing=existing)
-    guard_science(root)
-    prefix = root / 'envs/science'
-    if using_science(prefix):
-        raise_busy(prefix, 'updated')
-    mm = Path(mm) if mm else root / 'bin/micromamba'
-    (root / 'tmp').mkdir(exist_ok=True)
-    env = isolated_env(root, mm, home)
-    # Explicit root/cache isolation also applies to download and offline passes.
-    env = env.copy()
-    env.update(MAMBA_ROOT_PREFIX=str(root), MAMBA_EXE=str(mm), CONDA_PKGS_DIRS=str(root / 'pkgs'), TMPDIR=str(root / 'tmp'))
-    env.pop('SPYDER_DEBUG', None); env.pop('SPYDER_DEBUG_FILE', None)
-    with locked(root, reuse=True), contextlib.ExitStack() as stack:
-        previous = transaction_state(root)
-        if previous['repair_required']:
-            raise InstallError('Previous package transaction requires Repair. Review diagnostics before another update.')
-        transaction_base = root / '.science-transactions'
-        safety.plain_path(transaction_base, missing=True)
-        marker = transaction_base / '.owner.json'
-        expected_owner = {'managed_by': 'scientific-python-ubuntu', 'root': str(root), 'scope': 'locked-transactions'}
-        if not transaction_base.exists() and not read_state(root) and not owned_science(root):
-            reserved = ['.science-attempt.json', '.science-update-plan.json', 'science-packages.json', 'science-runtime.json', 'science-diagnostics.json', '.science-launchers.json']
-            if any((root / name).exists() for name in reserved):
-                raise InstallError('Unmanaged files occupy installer report paths; no files were replaced.')
-        if transaction_base.exists():
-            if safety.json_regular(marker) != expected_owner:
-                raise InstallError('Unmanaged transaction directory will not be overwritten.')
-        else:
-            transaction_base.mkdir(mode=0o700); write_json(marker, expected_owner)
-        discard_interrupted_staging(root, transaction_base)
-        write_json(root / '.science-attempt.json', {'status': 'preflight', 'package_changes_started': False})
-        if prefix.exists():
-            try:
-                owner_path = root / '.science-env-owner.json'
-                reserved_download = (owner_path.is_file() and ownership_json(owner_path).get('phase') == 'download'
-                                     and owned_science(root))
-                if not reserved_download:
-                    record_check.require_clean(prefix)
-            except ValueError:
-                write_json(root / '.science-attempt.json', {'status': 'integrity_failed',
-                           'transaction_state': 'not_started', 'package_changes_started': False,
-                           'environment_changed': 'no', 'repair_required': True})
-                raise
-        before = records(prefix)
-        if before: safety.read_regular(prefix / 'conda-meta/history')
-        previous_requests = history_specs(prefix)
-        intent = (set(before) if previous_requests is None else previous_requests) | {spec_name(s) for s in specs(config)}
-        requested = specs(config)
-        torch_backend = science_config.pytorch_backend(requested)
-        cuda = None
-        cuda_retry = None
-        if torch_backend == 'cuda':
-            direct = {spec_name(request) for request in requested}
-            requested.extend(name for name in CUDA_DEVELOPMENT if name not in direct)
-            intent.update(CUDA_DEVELOPMENT)
-            cuda = cuda_solver_settings(mm, root, runner, env)
-            env.update(cuda['overrides'])
-            if not any(spec_name(spec) == 'cuda-version' for spec in requested):
-                requested.append('cuda-version<' + cuda['runtime_limit'])
-                if cuda['minor_limit']:
-                    cuda_retry = 'cuda-version<' + cuda['minor_limit']
-        if torch_backend in ('cpu', 'cuda'):
-            print('PyTorch backend requested: ' + torch_backend.upper() + '.', flush=True)
-        # Introduce compiler support to an already-working CUDA installation as
-        # a separately reviewable, additions-only transaction. A backend switch
-        # or a fresh installation still needs the ordinary full solve.
-        cuda_additions = (torch_backend == 'cuda'
-                          and before.get('pytorch', {}).get('build', '').startswith('cuda')
-                          and not set(CUDA_DEVELOPMENT).issubset(before))
-        command = 'install' if cuda_additions else ('update' if before else 'create')
-        if cuda_additions:
-            print('Completing the CUDA development profile. Existing package identities are frozen. '
-                  'A subsequent Update can review general package changes.', flush=True)
-        argv = [mm, command, '--no-rc', '-r', root, '-p', prefix, '--override-channels', *[arg for channel in config['Channels'] for arg in ['-c', channel]],
-                '--strict-channel-priority', '--no-pyc', '--json']
-        if command == 'update':
-            argv += ['--all']
-        if cuda_additions:
-            argv += ['--freeze-installed']
-        argv += requested
-        fallback = None
+def native_run(command, env, lock_fd):
+    # These are the active terminal streams, including the native approval prompt.
+    # The child retains the installer lock if the frontend is abruptly killed.
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise InstallError('Open an interactive terminal to review the package manager plan.')
+    return subprocess.run([str(value) for value in command], env=env, pass_fds=(lock_fd,)).returncode
 
-        def solve(arguments, env):
-            if fallback is None:
-                return runner(arguments, env=env)
-            flags = {'--all', '--dry-run', '--freeze-installed'}
-            packages = [arg for arg in arguments[arguments.index('--json') + 1:] if arg not in flags]
-            return fallback.run(prefix, config['Channels'], args=packages, update=command == 'update',
-                                freeze=cuda_additions)
 
-        def dry_run():
-            nonlocal fallback
-            result = solve(argv + ['--dry-run'], env=env)
-            if (result.returncode and cuda and fallback is None and not cuda['native_arch']
-                    and solver_conflict(result, r'\b__cuda_arch\b')):
-                print('Checking the CUDA plan with the isolated CEP 46 fallback.', flush=True)
-                fallback = cuda_solver.Solver(root, mm, cuda, conda_bridge, safety, write_json, runner, env, stack)
-                result = solve(argv + ['--dry-run'], env=env)
-            return result
+def claim_prefix(root, prefix, mm, fresh):
+    receipt_path = root / '.science-env-owner.json'
+    marker = prefix / '.science-owner.json'
+    receipt = {'managed_by': safety.PRODUCT, 'scope': 'science-environment', 'root': str(root),
+               'prefix': str(prefix), 'micromamba_exe': str(mm), 'native_schema': 1}
+    if fresh:
+        # Reserve only an empty skeleton initially. Native install leaves the
+        # bound inode in place, including after a cancelled or interrupted run.
+        previous = ownership_json(receipt_path) if receipt_path.is_file() else None
+        write_json(receipt_path, {**receipt, 'phase': 'download', 'prefix_identity': None})
+        try:
+            prefix.mkdir(parents=True)
+        except FileExistsError as error:
+            if previous is None:
+                safety.unlink_file(safety.file_plan(receipt_path))
+            else:
+                write_json(receipt_path, previous)
+            raise InstallError('Another process created the selected Science path. Review its ownership.') from error
+        (prefix / 'conda-meta').mkdir()
+        (prefix / 'conda-meta/history').touch(exist_ok=False)
+    info = prefix.stat()
+    receipt.update(phase='creating' if fresh else 'updating', prefix_identity=[info.st_dev, info.st_ino])
+    write_json(receipt_path, receipt)
+    if not marker.exists():
+        write_json(marker, {'managed_by': safety.PRODUCT, 'root': str(root)})
+    return receipt
 
+
+def solve_cuda(root, prefix, mm, config, before, command, requested, runner, env, stack, *, repair, freeze):
+    settings = cuda_solver_settings(mm, root, runner, env)
+    env.update(settings['overrides'])
+    direct = {spec_name(request) for request in requested}
+    requested.extend(name for name in CUDA_DEVELOPMENT if name not in direct)
+    requested.append('cuda-arch<=' + settings['architecture'])
+    runtime_bound = len(requested)
+    requested.append('cuda-version<' + settings['runtime_limit'])
+    fallback = None
+
+    def dry_run():
+        nonlocal fallback
+        if fallback is None:
+            result = runner([*command, '--dry-run', '--json', *requested], env=env)
+            if result.returncode and not settings['native_arch'] and solver_conflict(result, r'\b__cuda_arch\b'):
+                print('Checking compatible CUDA packages using the isolated Conda CEP 46 fallback.', flush=True)
+                fallback = cuda_solver.Solver(root, mm, settings, conda_bridge, safety, write_json, runner, env, stack)
+            else:
+                return result
+        return fallback.probe(prefix, config['Channels'], requested, freeze=freeze, repair=repair)
+
+    result = dry_run()
+    if result.returncode and settings['minor_limit'] and cuda_runtime_conflict(result):
+        print('Checking CUDA 13 minor compatibility for the detected driver.', flush=True)
+        requested[runtime_bound] = 'cuda-version<' + settings['minor_limit']
         result = dry_run()
-        if result.returncode and cuda_retry and cuda_runtime_conflict(result):
-            print('Checking CUDA 13 minor-version compatibility with the same scientific package constraints.', flush=True)
-            argv = argv[:-1] + [cuda_retry]
-            result = dry_run()
-        if result.returncode:
-            write_json(root / '.science-attempt.json', {'status': 'preflight_failed', 'exit_code': result.returncode, 'package_changes_started': False})
-            print(result.stdout, end=''); print(result.stderr, file=sys.stderr, end='')
-            if torch_backend == 'cuda' and '__cuda_arch' in (result.stdout + result.stderr):
-                raise InstallError('Micromamba could not satisfy __cuda_arch for the available packages. Use a verified Micromamba release with CEP 46 support or a compatible conda-forge CUDA build. No package changes started.')
-            raise InstallError('Dependency solve failed before package changes. Incompatible extra packages or version pins must be resolved; OpenCV/FFmpeg limits are unchanged.')
-        if result.stderr: print(result.stderr, file=sys.stderr, end='')
-        plan = parse_plan(result.stdout)
-        if cuda:
-            candidate = check_plan(plan, before, config, previous_requests)
-            if version(candidate.get('cuda-version', {}).get('version', '0'))[:2] == (12, 9):
-                if not any(spec_name(spec) == 'cuda-version' for spec in config['ScientificPackages']):
-                    # Preserve the selected series while checking the Linux host toolchain.
-                    argv[-1] = 'cuda-version=12.9'
-                direct = {spec_name(request) for request in requested}
-                argv.extend(spec for spec in CUDA_129_HOST if spec_name(spec) not in direct)
-                result = dry_run()
-                if result.returncode:
-                    raise InstallError('The selected CUDA 12.9 build could not resolve its supported Linux host toolchain. '
-                                       'No package changes started.')
-                plan = parse_plan(result.stdout)
-        if command == 'update':
-            tx.assert_prefix(plan, prefix, 'Online update')
-            plan = prefer_no_downgrades(plan, before, argv, env, solve)
-        after = check_plan(plan, before, config, history_specs(prefix))
-        if cuda_additions:
-            planned = tx.signature(plan)
-            if planned['UNLINK'] or set(planned['LINK']) & set(before):
-                raise InstallError('CUDA development profile completion would change existing packages. '
-                                   'No transaction started. Review a separate package update plan.')
-            plan['cuda_development_completion'] = 'additions_only'
-        if command == 'create' and torch_backend == 'none' and science_config.pytorch_backend(after) != 'none':
-            raise InstallError('The fresh-install plan includes PyTorch as a dependency. Review the requests that '
-                               'require PyTorch or select CPU or CUDA before retrying.')
-        if cuda:
-            missing_dev = sorted(set(CUDA_DEVELOPMENT) - set(after))
-            if missing_dev:
-                raise InstallError('CUDA development packages missing from the solved plan: ' + ', '.join(missing_dev))
-            minor_compatibility = assert_cuda_solution(after, cuda)
-            if version(after['cuda-version']['version'])[:2] == (12, 9):
-                for spec in CUDA_129_HOST:
-                    name, expected = spec.split('=')
-                    selected = after.get(name, {}).get('version', '')
-                    if not (selected == expected or selected.startswith(expected + '.')):
-                        raise InstallError('CUDA 12.9 requires the verified Linux host toolchain: ' + spec)
-            plan['cuda_compatibility'] = {'driver': cuda['driver'], 'gpu_compute_capability': cuda['architecture'],
-                                          'runtime': after['cuda-version']['version'],
-                                          'minimum_compute_capability': after['cuda-arch']['version'],
-                                          'minor_version_compatibility': minor_compatibility}
-            if fallback is not None:
-                plan['solver'] = 'conda-cep46'
-            if minor_compatibility:
-                print(f"CUDA {after['cuda-version']['version']} uses NVIDIA minor-version compatibility with "
-                      f"driver CUDA {cuda['driver']}. New driver features and PTX JIT can require a newer driver. "
-                      "Review this limitation before approving; GPU execution is checked after installation.", flush=True)
-        actions = plan.get('actions') or {}
-        tx.indexed(after.values())
-        changes = {key: [public_record(r) for r in actions.get(key, [])] for key in ['LINK', 'UNLINK']}
-        counts = plan_summary(plan, before)
-        write_json(root / '.science-update-plan.json', {'status': 'validated', 'changes': changes, 'counts': counts, 'plan': plan})
-        if progress: progress(4, 'PASS')
-        print('Validated plan: {} links, {} unlinks.'.format(len(changes['LINK']), len(changes['UNLINK'])), flush=True)
-        print('Full plan: ' + str(root / '.science-update-plan.json'), flush=True)
-        for name in ['python', 'spyder', 'opencv', 'ffmpeg', 'apache-arrow-proc']:
-            old = before.get(name, {}).get('version', 'not installed')
-            new = after[name]
-            print('{}: {} -> {} ({})'.format(name, old, new['version'], new.get('build', new.get('build_string'))), flush=True)
-        if torch_backend in ('cpu', 'cuda'):
-            torch = after['pytorch']
-            print('PyTorch {}: {} ({})'.format(torch_backend.upper(), torch['version'],
-                  torch.get('build', torch.get('build_string'))), flush=True)
-        removed = {r['name'] for r in changes['UNLINK']} - {r['name'] for r in changes['LINK']}
-        if removed:
-            print('Obsolete dependency removals in the validated plan: ' + ', '.join(sorted(removed)), flush=True)
-        if not changes['LINK'] and not changes['UNLINK']:
-            record_check.require_clean(prefix)
-            tx.assert_installed(before.values(), records(prefix).values())
-            receipt_path = root / '.science-env-owner.json'
-            if receipt_path.exists():
-                receipt = ownership_json(receipt_path)
-                if receipt.get('phase') == 'migration':
-                    guard_science(root)
-                    write_json(prefix / '.science-owner.json', {'managed_by': safety.PRODUCT, 'root': str(root)})
-                    write_json(receipt_path, {**receipt, 'phase': 'installed', 'micromamba_exe': str(mm)})
-            print('Already up to date: no package transaction is necessary.')
-            if progress: progress(5, 'PASS'); progress(6, 'SKIP')
-            write_json(root / '.science-attempt.json', {'status': 'packages_already_current',
-                       'transaction_state': 'not_started', 'package_changes_started': False,
-                       'environment_changed': 'no', 'observed_packages': 'after', 'postcheck': 'passed'})
-            if fallback is None and (not cuda or cuda['native_arch']):
-                retired = cuda_solver.removal_plan(root, safety)
-                if retired:
-                    safety.remove_tree(retired)
-            return False
-        if progress: progress(5, 'RUNNING')
-        if not (reviewer or approve_plan)(plan, before, after):
-            write_json(root / '.science-attempt.json', {'status': 'cancelled', 'package_changes_started': False})
-            raise InstallError('Package changes were not approved.')
-        if progress: progress(5, 'PASS'); progress(6, 'RUNNING')
-        # The accepted online solution is the only authority after approval.
-        # Download-only and offline do not receive free version specifications.
+    if result.returncode:
+        raise InstallError('CUDA dependency solve failed. Review the detected driver, GPU and package constraints.\n'
+                           + (result.stderr or result.stdout).strip())
+    after = check_plan(parse_plan(result.stdout), before, config)
+    selected = after.get('cuda-version', {}).get('version', '0')
+    series = '.'.join(selected.split('.')[:2])
+    requested[runtime_bound] = 'cuda-version=' + series
+    if series == '12.9':
+        requested.extend(spec for spec in CUDA_129_HOST if spec_name(spec) not in direct)
+    print(f"Selected CUDA {series}; minimum GPU compute capability {settings['architecture']}.", flush=True)
+    if assert_cuda_solution(after, settings):
+        print('This CUDA version uses NVIDIA minor compatibility. New driver features and PTX JIT may require a newer driver.', flush=True)
+    return fallback, settings
+
+
+def native_requests(config):
+    requested = specs(config)
+    foundations = {'python', 'python_abi', 'spyder', 'apache-arrow-proc', 'opencv', 'ffmpeg'}
+    # The native solver intersects a user's more-specific MatchSpecs with the
+    # compatibility requirements. The saved requests and channels stay intact.
+    return requested + [spec for spec in science_config.defaults(BUNDLE)['ScientificPackages']
+                        if spec_name(spec) in foundations and spec not in requested]
+
+
+def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *, execute=native_run, repair=False):
+    root = guard_root(root, home, existing=existing)
+    prefix = root / 'envs/science'
+    mm = Path(mm) if mm else root / 'bin/micromamba'
+    with locked(root, reuse=True), contextlib.ExitStack() as stack:
+        guard_science(root)
+        if execute is native_run and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+            raise InstallError('Open an interactive terminal to review the package manager plan.')
+        if using_science(prefix):
+            raise_busy(prefix, 'updated')
+        state = transaction_state(root)['environment_state']
+        if state not in ('absent', 'ready') and not (repair and state == 'update_interrupted'):
+            raise InstallError('Science state is ' + state + '. Use menu R for recovery options.')
+        fresh = state == 'absent'
+        before = {} if fresh else records(prefix)
+        requested = native_requests(config)
+        backend = science_config.pytorch_backend(requested)
+        if backend == 'conflicting':
+            raise InstallError('The configuration requests conflicting PyTorch backends.')
+        missing = {spec_name(spec) for spec in requested} - before.keys()
+        if missing and not fresh:
+            print('Requested packages to restore or add: ' + ', '.join(sorted(missing)), flush=True)
+        freeze = (backend == 'cuda' and not repair and before.get('pytorch', {}).get('build', '').startswith('cuda')
+                  and not set(CUDA_DEVELOPMENT).issubset(before))
+        cuda_missing = backend == 'cuda' and not {*CUDA_DEVELOPMENT, 'cuda-version', 'cuda-arch'} <= before.keys()
+        operation = 'install' if fresh or missing or repair or cuda_missing else 'update'
+        env = isolated_env(root, mm, home)
+        (root / 'tmp').mkdir(exist_ok=True)
+        command = native_command(mm, root, prefix, operation, config['Channels'], freeze=freeze, repair=repair)
+        if fresh:
+            probe = native_command(mm, root, prefix, 'create', config['Channels'])
+        else:
+            probe = command
+        fallback = None
+        cuda = None
+        if backend == 'cuda':
+            fallback, cuda = solve_cuda(root, prefix, mm, config, before, probe, requested, runner, env, stack,
+                                        repair=repair, freeze=freeze)
+        if using_science(prefix):
+            raise_busy(prefix, 'updated')
+        # Reject redirected or replaced prefixes after CUDA and before native launch.
         guard_root(root, home, existing=existing)
         guard_science(root)
-        lock = tx.freeze(before, plan, prefix)
-        lock['installed_metadata_sha256'] = tx.digest(before)
-        lock['requested_names'] = sorted(intent)
-        directory = transaction_base / tx.digest(lock)
-        safety.plain_path(directory, missing=True); directory.mkdir(exist_ok=True)
-        lock_path = directory / 'approved-lock.json'
-        if lock_path.exists() and safety.json_regular(lock_path) != lock:
-            raise InstallError('Existing approved lock changed; refusing transaction.')
-        write_json(lock_path, lock)
-        write_json(root / '.science-update-plan.json', {'status': 'approved_locked', 'changes': changes, 'counts': counts,
-                   'plan': plan, 'lock_file': str(lock_path), 'lock_sha256': hashlib.sha256(lock_path.read_bytes()).hexdigest(),
-                   'identity_fields': list(tx.FIELDS)})
-        # This version isolates disposable inputs from the retained evidence.
-        # An interrupted staging pass can reuse the same approved lock.
-        write_json(root / '.science-attempt.json', {'status': 'staging_approved_archives',
-                   'package_changes_started': False, 'lock_file': str(lock_path)})
-        work = directory / 'work'
-        safety.plain_path(work, missing=True)
-        if work.exists():
-            clean_transaction_work(work)
-        work.mkdir(mode=0o700)
-        locked_env = env.copy()
-        locked_env.update(CONDA_PKGS_DIRS=str(work / 'cache'), MAMBA_ALLOW_SOFTLINKS='false',
-                          MAMBA_SAFETY_CHECKS='enabled', MAMBA_EXTRA_SAFETY_CHECKS='true')
-        phase = 'not_started'
-        preparation_changed = False
-        integrity_failed = False
-        lock_info = {'lock_file': str(lock_path), 'lock_sha256': hashlib.sha256(lock_path.read_bytes()).hexdigest()}
-        def journal(state, **details):
-            write_json(root / '.science-attempt.json', {**lock_info, 'status': state, 'transaction_state': state,
-                       'package_changes_started': state != 'not_started', **details})
-        def check_state():
-            guard_root(root, home, existing=existing)
-            guard_science(root)
-            tx.assert_installed(lock['before'], records(prefix).values())
-        claim = {'managed_by': 'scientific-python-ubuntu', 'scope': 'science-environment', 'root': str(root),
-                 'prefix': str(prefix), 'micromamba_exe': str(mm), 'phase': 'download',
-                 'prefix_identity': [prefix.stat().st_dev, prefix.stat().st_ino] if prefix.exists() else None}
-        def prepare_prefix():
-            nonlocal preparation_changed
-            check_state()
-            preparation_changed = True
-            journal('not_started', environment_changed='possible', postcheck='not_run')
-            # Reserve only the empty prefix skeleton, including across a crash
-            # between directory creation and recording its device/inode pair.
-            write_json(root / '.science-env-owner.json', claim)
-            prefix.mkdir(parents=True, exist_ok=True)
-            info = prefix.stat()
-            claim['prefix_identity'] = [info.st_dev, info.st_ino]
-            (prefix / 'conda-meta').mkdir(exist_ok=True)
-            safety.plain_path(prefix / 'conda-meta/history', missing=True)
-            if not (prefix / 'conda-meta/history').exists(): (prefix / 'conda-meta/history').touch()
-            write_json(prefix / '.science-owner.json', {'managed_by': 'scientific-python-ubuntu', 'root': str(root)})
-            write_json(root / '.science-env-owner.json', claim)
-        def before_commit():
-            nonlocal phase, integrity_failed
-            check_state()
-            if before:
-                try:
-                    record_check.require_clean(prefix)
-                    if tx.digest(records(prefix)) != lock['installed_metadata_sha256']:
-                        raise InstallError('Installed package metadata changed after approval.')
-                except (ValueError, InstallError):
-                    integrity_failed = True
-                    raise
-            if using_science(prefix): raise_busy(prefix, 'updated')
-            claim.update(phase='transaction', prefix_identity=[prefix.stat().st_dev, prefix.stat().st_ino])
-            write_json(root / '.science-env-owner.json', claim)
-            write_json(prefix / '.science-owner.json', {'managed_by': 'scientific-python-ubuntu', 'root': str(root)})
-            phase = 'started'
-            journal(phase, environment_changed='possible', repair_required=True, postcheck='not_run')
-
-        def native_completed():
-            nonlocal phase
-            phase = 'completed_unverified'
-            journal(phase, native_exit_code=0, environment_changed='possible', repair_required=True, postcheck='pending')
-
-        try:
-            if activity: activity('Python: staging and verifying approved archives')
-            tx.stage_archives(lock, work, root / 'pkgs', safety.plain_path, fetch=fetch)
-            if activity: activity('Python: preparing offline transaction inputs')
-            tx.apply(lock, work, mm, root, locked_env, runner, parse_plan, check_state,
-                     before_commit, write_json, safety.plain_path, prepare_prefix,
-                     audit_directory=directory, native_completed=native_completed, fallback=fallback)
-            if activity: activity('Python: verifying installed packages and restoring metadata')
-            tx.assert_installed(lock['after'], records(prefix).values())
-            metadata_restored = restore_approved_metadata(lock, prefix)
-            write_json(directory / 'metadata-restoration.json', {'restored_records': metadata_restored, 'source': 'approved online repodata'})
-            tx.assert_installed(lock['after'], records(prefix).values())
+        if fresh != (not prefix.exists()):
+            raise InstallError('Science prefix changed while preparing the native command.')
+        if fresh and os.path.lexists(root / '.science-env-owner.json') and not owned_science(root):
+            raise InstallError('A foreign ownership receipt occupies the selected root. Review Diagnostics.')
+        if cuda and not fresh and records(prefix) != before:
+            raise InstallError('Installed packages changed while preparing the native command. Retry.')
+        history = prefix / 'conda-meta/history'
+        previous_history = None if fresh else lifecycle.path_stamp(history)
+        receipt_path = root / '.science-env-owner.json'
+        if fresh and os.path.lexists(receipt_path) and not owned_science(root):
+            raise InstallError('Unexpected ownership evidence for the selected prefix. Review Diagnostics.')
+        previous_receipt = None if fresh else ownership_json(receipt_path)
+        receipt = claim_prefix(root, prefix, mm, fresh)
+        mm_command = [*command, *requested]
+        if fallback is not None:
+            mm_command = fallback.command(prefix, config['Channels'], requested, freeze=freeze, repair=repair)
+        print('Review the package manager plan and approve changes at its prompt.', flush=True)
+        start = time.monotonic()
+        code = execute(mm_command, env, _HELD_LOCKS[lock_key(root)])
+        print(f'Package manager finished in {time.monotonic() - start:.1f} s.', flush=True)
+        if code:
+            raise InstallError(f'Package manager failed (exit {code}). Use menu R to review the interrupted operation.')
+        guard_science(root)
+        installed = records(prefix)
+        changed = package_fingerprint(installed) != package_fingerprint(before)
+        if not installed:
+            if fresh:
+                raise OperationDeclined('No packages were installed. Menu R can remove the owned empty prefix.')
+            raise InstallError('The package database became empty. Use menu R for recovery.')
+        if not changed and lifecycle.path_stamp(history) == previous_history and (fallback is None or repair):
+            write_json(receipt_path, previous_receipt)
+            raise OperationDeclined('No package transaction was applied. The existing Science state was preserved.')
+        check_plan({'success': True}, installed, config)
+        if cuda:
+            assert_cuda_solution(installed, cuda)
+            tools = [*CUDA_DEVELOPMENT]
+            if version(installed['cuda-version']['version'])[:2] == (12, 9):
+                tools += list(CUDA_129_HOST)
+            for item in tools:
+                name, _, expected = item.partition('=')
+                if name not in installed or (expected and not installed[name]['version'].startswith(expected)):
+                    raise InstallError('The required CUDA development package is missing or incompatible: ' + item)
+        if repair:
             record_check.require_clean(prefix)
-            # create may recreate the prefix and discard its pre-transaction marker.
-            # Reattach ownership only after a reported successful transaction and a
-            # fresh no-redirection guard, never after an ambiguous failed transaction.
-            if activity: activity('Python: recording verified package state')
-            guard_root(root, home, existing=existing)
-            write_json(prefix / '.science-owner.json', {'managed_by': 'scientific-python-ubuntu', 'root': str(root)})
-            installed = records(prefix)
-            check_plan({'success': True}, installed, config, history_specs(prefix))
-            # Compare with pre-update media versions as well, even if records were replaced.
-            for name in ['opencv', 'ffmpeg']:
-                if name in before and version(installed[name]['version']) < version(before[name]['version']):
-                    raise InstallError('Unexpected installed media downgrade.')
-            # Explicit mechanics list every dependency. Preserve the original user
-            # intent separately so dependencies do not become protected user extras.
-            history = prefix / 'conda-meta/history'
-            history_bytes = safety.read_regular(history)[0]
-            annotation = ('\n# scientific-python requested specs: ' + repr(sorted(intent)) + '\n').encode()
-            atomic_bytes(history, history_bytes + annotation)
-            write_json(root / 'science-packages.json', [public_record(r) for r in sorted(installed.values(), key=lambda r: r['name'])])
-            claim.update(phase='installed', prefix_identity=[prefix.stat().st_dev, prefix.stat().st_ino])
-            write_json(root / '.science-env-owner.json', claim)
-            clean_transaction_work(work)
-            journal('completed', native_exit_code=0, environment_changed='yes', observed_packages='after',
-                    repair_required=False, postcheck='passed')
-        except (Exception, KeyboardInterrupt) as exc:
-            observed = observed_package_state(prefix, lock) if phase != 'not_started' else 'before'
-            if phase == 'completed_unverified':
-                state = 'completed_postcheck_failed'
-            elif phase == 'started':
-                state = 'failed' if getattr(exc, 'native_exit_code', None) is not None else 'uncertain'
-            else:
-                state = 'not_started'
-            try:
-                journal(state, error_type=type(exc).__name__, native_exit_code=getattr(exc, 'native_exit_code',
-                        0 if phase == 'completed_unverified' else None), observed_packages=observed,
-                        postcheck='failed' if phase == 'completed_unverified' else 'not_run',
-                        environment_changed=('yes' if preparation_changed else 'no') if phase == 'not_started'
-                                            else ('yes' if observed in ('partial', 'after') else 'possible'),
-                        repair_required=phase != 'not_started' or integrity_failed)
-                if phase == 'not_started':
-                    clean_transaction_work(work)
-            except (OSError, InstallError) as journal_error:
-                print('Package journal or staging cleanup failed: ' + type(journal_error).__name__, file=sys.stderr)
-            raise
-        if progress: progress(6, 'PASS')
-        if fallback is None and (not cuda or cuda['native_arch']):
+        write_json(root / '.science-env-owner.json', {**receipt, 'phase': 'installed'})
+        if fallback is None and cuda and cuda['native_arch']:
             retired = cuda_solver.removal_plan(root, safety)
             if retired:
                 safety.remove_tree(retired)
-        return True
+        return changed
+
+
+def remove_optional(root, config, names, mm, home=None, *, runner=run_process, execute=native_run):
+    root = guard_root(root, home, existing=True)
+    prefix = root / 'envs/science'
+    with locked(root, reuse=True):
+        guard_science(root)
+        if transaction_state(root)['environment_state'] != 'ready':
+            raise InstallError('A working owned Science environment is required. Review menu R if an operation was interrupted.')
+        if using_science(prefix):
+            raise_busy(prefix, 'updated')
+        before = records(prefix)
+        targets = set(names) & before.keys()
+        if not targets:
+            return True
+        if targets & {spec_name(spec) for spec in specs(config)}:
+            raise InstallError('An optional removal cannot target a package required by the active requests.')
+        env = isolated_env(root, mm, home)
+        command = [*native_command(mm, root, prefix, 'remove', ()), *sorted(targets)]
+        result = runner([*command, '--dry-run', '--json'], env=env)
+        if result.returncode:
+            raise InstallError('Package manager could not plan removal.\n' + (result.stderr or result.stdout).strip())
+        actions = parse_plan(result.stdout).get('actions', {})
+        extra = {entry['name'] for entry in actions.get('UNLINK', ())} - targets
+        if extra or actions.get('LINK'):
+            raise InstallError('Optional removal would affect additional packages: ' + ', '.join(sorted(extra)))
+        if using_science(prefix):
+            raise_busy(prefix, 'updated')
+        guard_science(root)
+        if records(prefix) != before:
+            raise InstallError('Installed packages changed during review. Retry with the updated prefix.')
+        receipt = claim_prefix(root, prefix, mm, False)
+        code = execute(command, env, _HELD_LOCKS[lock_key(root)])
+        if code:
+            raise InstallError(f'Package removal failed (exit {code}). Review menu R.')
+        guard_science(root)
+        installed = records(prefix)
+        if (before.keys() - installed.keys()) - targets:
+            raise InstallError('Unexpected dependent removals. Review Diagnostics and menu R.')
+        check_plan({'success': True}, installed, config)
+        write_json(root / '.science-env-owner.json', {**receipt, 'phase': 'installed'})
+        return not (targets & installed.keys())
 
 
 def strip_blocks(content, begin, end):
@@ -1325,16 +1078,21 @@ def strip_blocks(content, begin, end):
     return b''.join(output)
 
 
-def profile(root, home=None, remove=False):
+def profile(root, home=None, remove=False, mm=None):
     home = Path(home) if home is not None else Path.home()
     guard_root(root, home, existing=True)
     bashrc = home / '.bashrc'
     old = bashrc.read_bytes() if bashrc.exists() else b''
     new = strip_blocks(old, PATH_BEGIN, PATH_END)
     if not remove:
-        # Add only a command search path. No shell init, activation or root exports.
-        block = (PATH_BEGIN + b'\n# Managed Scientific Python command path; activation is unchanged.\n'
-                 b'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n' + PATH_END + b'\n')
+        block = (PATH_BEGIN + b'\n# Managed Scientific Python command paths.\n'
+                 b'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n')
+        if mm is not None:
+            block += ('if ! command -v micromamba >/dev/null 2>&1; then\n'
+                      '    export PATH=' + shlex.quote(str(Path(mm).parent)) + ':"$PATH"\n'
+                      '    if [[ -z ${MAMBA_ROOT_PREFIX-} ]]; then export MAMBA_ROOT_PREFIX=' + shlex.quote(str(root)) + '; fi\n'
+                      'fi\n').encode()
+        block += PATH_END + b'\n'
         new = new.rstrip(b'\r\n') + b'\n\n' + block if new else block
     if new != old:
         atomic_bytes(bashrc.resolve() if bashrc.is_symlink() else bashrc, new, None if bashrc.exists() else 0o644)
@@ -1458,21 +1216,32 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
                 raise InstallError('Foreign or edited CUDA activation hook is preserved: ' + str(hook))
             hooks.append((hook, content))
         prepare_spyder_profile(root, home)
-    # Replicate the immutable platform bundle and its shared resources for subsequent diagnostics.
-    for line in (Path(directory) / 'SHA256SUMS.txt').read_text().splitlines():
+    # Refresh the immutable platform bundle and retire verified files from the previous manifest.
+    source_manifest = (Path(directory) / 'SHA256SUMS.txt').read_bytes()
+    old_manifest = support / 'SHA256SUMS.txt'
+    previous_manifest = safety.read_regular(old_manifest)[0] if old_manifest.is_file() else b''
+    for line in source_manifest.decode().splitlines():
         _, name = line.split('  ', 1)
         source = science_config.shared(directory) / name[7:] if name.startswith('shared/') else Path(directory) / name
-        atomic_bytes(support / name, source.read_bytes(), 0o644)
-    atomic_bytes(support / 'SHA256SUMS.txt', (Path(directory) / 'SHA256SUMS.txt').read_bytes(), 0o644)
+        destination = support / name
+        content = source.read_bytes()
+        if not destination.is_file() or safety.read_regular(destination)[0] != content:
+            atomic_bytes(destination, content, 0o644)
+    for name in ('science_transaction.py', 'science_repair.py'):
+        obsolete = support / name
+        if obsolete.is_file() and not obsolete.is_symlink():
+            plan = safety.file_plan(obsolete)
+            if (plan['sha256'] + '  ' + name).encode() in previous_manifest.splitlines():
+                safety.unlink_file(plan)
+    if previous_manifest != source_manifest:
+        atomic_bytes(old_manifest, source_manifest, 0o644)
     snapshot = support / 'science-release.json'
     current = science_config.active_path().read_bytes()
-    if snapshot.exists() and snapshot.read_bytes() != current:
-        digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
-        backup = support / ('science-release.previous-' + digest + '.json')
-        if not backup.exists(): atomic_bytes(backup, snapshot.read_bytes(), 0o600)
-    atomic_bytes(snapshot, current, 0o600)
-    wrapper = (Path(directory) / 'spyder-launcher.sh').read_text().replace('@ROOT@', shlex.quote(str(root))).replace('@MM@', shlex.quote(str(mm))).replace('@ROOT_ID@', root_id)
-    atomic_bytes(launcher, wrapper.encode(), 0o755)
+    if not snapshot.is_file() or safety.read_regular(snapshot)[0] != current:
+        atomic_bytes(snapshot, current, 0o600)
+    wrapper = (Path(directory) / 'spyder-launcher.sh').read_text().replace('@ROOT@', shlex.quote(str(root))).replace('@MM@', shlex.quote(str(mm))).replace('@ROOT_ID@', root_id).encode()
+    if not launcher.is_file() or safety.read_regular(launcher)[::2] != (wrapper, 0o755):
+        atomic_bytes(launcher, wrapper, 0o755)
     content = ('[Desktop Entry]\nVersion=1.0\nType=Application\nName=Scientific Python - Spyder\nComment=Spyder IDE in the science environment\n'
                'Exec=' + desktop_exec(launcher) + '\nTerminal=false\nCategories=Development;IDE;Science;\nStartupNotify=true\n'
                'Keywords=Python;Spyder;Science;IPython;\nIcon=applications-development\nX-Scientific-Python-Managed=true\n'
@@ -1481,7 +1250,8 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
     if desktop_shortcut: desktop_tools.write_entry(desktop_shortcut, content.encode(), 0o755, atomic_bytes)
     if not prefix.exists(): return desktop
     for hook, content in hooks:
-        atomic_bytes(hook, content, 0o644)
+        if not hook.is_file() or safety.read_regular(hook)[::2] != (content, 0o644):
+            atomic_bytes(hook, content, 0o644)
     for active, group in [(True, 'activate.d'), (False, 'deactivate.d')]:
         target = prefix / 'etc/conda' / group / 'scientific-python-usage.sh'
         safety.plain_path(target, missing=True)
@@ -1517,10 +1287,18 @@ def verify_bundle(directory=BUNDLE):
 def diagnostics(root, output, deep=False):
     root = Path(root)
     prefix = root / 'envs/science'
-    integrity = record_check.scan(prefix, deep=deep)
+    if deep:
+        integrity = record_check.scan(prefix, deep=True)
+    else:
+        try:
+            current = records(prefix)
+            integrity = {'status': 'PASS' if current else 'FAIL', 'record_count': len(current), 'deep': False,
+                         'packages': [public_record(record) for record in current.values()]}
+        except (OSError, ValueError, InstallError) as error:
+            integrity = {'status': 'FAIL', 'record_count': 0, 'deep': False, 'reason': str(error)}
     report = {'schema': 5, 'collection_status': 'SUCCESS', 'platform': sys.platform,
               'environment_present': prefix.is_dir(), 'integrity': integrity,
-              'transaction': transaction_state(root),
+              'transaction': transaction_state(root), 'legacy_recovery': legacy_inventory(root),
               'cuda_fallback': cuda_solver.status(root, safety, conda_bridge.TOOL_REQUESTS)}
     if integrity['status'] == 'PASS':
         try:
@@ -1540,8 +1318,7 @@ def diagnostics(root, output, deep=False):
             isinstance(row, dict) and row.get('status') in allowed}
     except (OSError, ValueError, AttributeError, RecursionError):
         report['last_runtime'] = {}
-    # Untrusted native output, repodata URLs, shell and environment values never
-    # enter the diagnostics JSON. Retain safe numeric plan counts separately.
+    # Preserve only safe numeric counts from an older audit file.
     plan = root / '.science-update-plan.json'
     if plan.is_file():
         try:
@@ -1558,13 +1335,12 @@ def diagnostics(root, output, deep=False):
 def mark_complete(root, config, home=None, mm=None, mode=None, micromamba_version=None):
     root = guard_root(root, home, existing=True)
     installed = records(root / 'envs/science')
-    check_plan({'success': True}, installed, config)
     content = (MARKER + '\ninstaller_version=' + config['InstallerVersion'] +
                '\nmicromamba_version=' + (micromamba_version or read_state(root).get('micromamba_version', 'unknown')) + '\npython_spec=' + config['Python'] +
                '\nspyder_spec=' + config['Spyder'] + '\nstatus=complete\nlayout=selected\nroot=' + str(root) +
                '\nscience=' + str(root / 'envs/science') + '\n')
     previous = read_state(root)
-    mode = mode or previous.get('mode', 'Recommended')
+    mode = previous.get('mode', mode or 'Recommended')
     content += 'mode=' + mode.lower() + '\nroot_owned=' + previous.get('root_owned', 'true' if mode.lower() != 'existing' else 'false') + '\n'
     content += 'micromamba_exe=' + str(mm or root / 'bin/micromamba') + '\n'
     write_json(root / 'envs/science/.science-owner.json', {'managed_by': 'scientific-python-ubuntu', 'root': str(root)})
@@ -1721,14 +1497,9 @@ def remove_science(root, home=None, runner=run_process, busy=using_science, mm=N
             report = lifecycle.verify(root, home, mm, preserved, [item['path'] for item in launchers], expected_registry, registry_path, runner, isolated_env(root, mm))
             report['cuda_fallback_removed'] = not os.path.lexists(cuda_solver.directory(root))
             write_json(root / 'science-removal.json', report)
-            if report['status'] == 'PASS' and transaction_state(root)['repair_required']:
-                # A verified, explicitly approved removal closes the old prefix's
-                # unresolved journal. Retain its sealed plan and native evidence.
-                write_json(root / '.science-attempt.json', {'status': 'science_removed',
-                           'transaction_state': 'not_started', 'package_changes_started': False})
             outcome['status'] = report['status']
     if report['status'] == 'PASS':
-        print('Science removal PASS. Owned launchers and registration are gone; Micromamba, shared cache and other environments were verified.')
+        print('Science removal PASS. Owned launchers and registration are gone; the shared cache and other environments were preserved.')
     else:
         print('Science removal INCOMPLETE. Review ' + str(root / 'science-removal.json') + '. No complete SUCCESS is claimed.')
     return report
@@ -1764,8 +1535,6 @@ def root_removal_plan(root, home=None, runner=run_process):
         raise InstallError('Micromamba is not installer-managed; it is preserved.')
     if state.get('mode') == 'existing' or state.get('root_owned') == 'false':
         raise InstallError('Existing Micromamba installations can never be removed.')
-    if root != home / 'micromamba':
-        raise InstallError('Micromamba executable removal is limited to the managed Recommended directory.')
     origin_path = root / '.science-root-owner.json'
     origin = safety.json_regular(origin_path)
     origin_plan = safety.file_plan(origin_path)
@@ -1804,6 +1573,11 @@ def remove_root(root, home=None, runner=run_process, *, approved=None):
         if fallback:
             safety.remove_tree(fallback)
         safety.unlink_file(binary)
+        bashrc = home / '.bashrc'
+        if bashrc.is_file() and not bashrc.is_symlink():
+            block = strip_blocks(bashrc.read_bytes(), PATH_BEGIN, PATH_END)
+            if shlex.quote(str(root / 'bin')).encode() in bashrc.read_bytes().replace(block, b'', 1):
+                profile(root, home)
     print('The Micromamba executable was removed.')
 
 DEDICATED_ROOT_RECEIPT = '.science-dedicated-root.json'

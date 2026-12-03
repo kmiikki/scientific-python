@@ -123,35 +123,39 @@ class ConfigurationTests(unittest.TestCase):
         target=self.work/'real.json';target.write_text(json.dumps(config.defaults(ROOT/'linux')))
         link=self.work/'link.json';link.symlink_to(target)
         with self.assertRaises(config.ConfigError):config.initialize(ROOT/'linux',path=link)
-    def test_manager_uses_list_channels_and_existing_no_removal_guard(self):
-        spec=importlib.util.spec_from_file_location('phase_manager',ROOT/'linux/science-manager.py');manager=importlib.util.module_from_spec(spec);spec.loader.exec_module(manager)
-        user=config.defaults(ROOT/'linux');policy=config.read_json(ROOT/'linux/science-installer-release.json');effective=dict(policy,**user)
-        self.assertEqual(manager.specs(effective),user['ScientificPackages'])
-        plan={'success':True,'actions':{'LINK':config.read_json(FIXTURES/'approved-linux-records.json')}}
-        before={'user-independent':{'name':'user-independent','version':'1','build':'0'}}
-        plan['actions']['UNLINK']=[before['user-independent']]
-        with self.assertRaisesRegex(manager.InstallError,'Refusing removal'):manager.check_plan(plan,before,effective,{'user-independent'})
-    def test_linux_preflight_uses_only_configured_channels_and_variant_neutral_request(self):
-        spec=importlib.util.spec_from_file_location('preflight_manager',ROOT/'linux/science-manager.py');manager=importlib.util.module_from_spec(spec);spec.loader.exec_module(manager)
-        effective=dict(config.read_json(ROOT/'linux/science-installer-release.json'),**config.defaults(ROOT/'linux'))
-        effective['Channels']=['conda-forge','my-lab'];effective['ScientificPackages'].append('pytorch')
-        root=self.work/'isolated-root';root.mkdir();captured={}
-        class PreflightCaptured(Exception):pass
-        def runner(argv,env=None,**kwargs):
-            captured.update(argv=argv,env=env);raise PreflightCaptured()
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.object(manager,'guard_root',return_value=root))
-            stack.enter_context(patch.object(manager,'guard_science'))
-            stack.enter_context(patch.object(manager,'read_state',return_value={'managed_by':'test'}))
-            stack.enter_context(patch.object(manager,'using_science',return_value=False))
-            stack.enter_context(patch.object(manager,'locked',return_value=contextlib.nullcontext()))
-            stack.enter_context(patch.dict(os.environ,{'MAMBA_CHANNELS':'defaults','CONDA_CHANNELS':'defaults'}))
-            with self.assertRaises(PreflightCaptured):manager.sync(root,effective,runner=runner,mm=self.work/'unused-micromamba')
-        args=captured['argv'];env=captured['env']
-        self.assertIn('--no-rc',args);self.assertIn('--override-channels',args);self.assertIn('--dry-run',args)
-        self.assertEqual([args[i+1] for i,x in enumerate(args) if x=='-c'],['conda-forge','my-lab'])
-        self.assertNotIn('MAMBA_CHANNELS',env);self.assertNotIn('CONDA_CHANNELS',env)
-        self.assertIn('pytorch',args);self.assertNotIn('pytorch-cpu',args);self.assertNotIn('pytorch-gpu',args)
+    def test_linux_native_command_uses_only_configured_channels_and_preserves_packages(self):
+        spec = importlib.util.spec_from_file_location('native_manager', ROOT / 'linux/science-manager.py')
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+        effective = dict(config.read_json(ROOT / 'linux/science-installer-release.json'), **config.defaults(ROOT / 'linux'))
+        effective['Channels'] = ['conda-forge', 'my-lab']
+        effective['ScientificPackages'].append('pytorch')
+        root = self.work / 'isolated-root'
+        root.mkdir()
+        captured = {}
+
+        class NativeCaptured(Exception):
+            pass
+
+        def execute(argv, env, fd):
+            captured.update(argv=argv, env=env)
+            raise NativeCaptured()
+
+        with patch.dict(os.environ, {'MAMBA_CHANNELS': 'defaults', 'CONDA_CHANNELS': 'defaults'}):
+            with self.assertRaises(NativeCaptured):
+                manager.sync(root, effective, execute=execute, mm=self.work / 'unused-micromamba', existing=True)
+        args, env = captured['argv'], captured['env']
+        self.assertIn('--no-rc', args)
+        self.assertIn('--override-channels', args)
+        self.assertIn('--no-allow-uninstall', args)
+        self.assertNotIn('--dry-run', args)
+        self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == '-c'], ['conda-forge', 'my-lab'])
+        self.assertNotIn('MAMBA_CHANNELS', env)
+        self.assertNotIn('CONDA_CHANNELS', env)
+        self.assertIn('pytorch', args)
+        self.assertNotIn('pytorch-cpu', args)
+        self.assertNotIn('pytorch-gpu', args)
+
     def test_preview_accepts_reordered_and_alternate_media_requests(self):
         import io
         spec=importlib.util.spec_from_file_location('preview_install',ROOT/'linux/science-install.py')

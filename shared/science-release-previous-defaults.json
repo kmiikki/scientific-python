@@ -1,3 +1,4 @@
 [
+  "spyder=6.1.8",
   "opencv[version='>=5.0.0,<6',build='qt6*']"
 ]
