@@ -344,7 +344,7 @@ while ($true) {
         }
 
         '^(?i:v|validation)$' {
-            [void](Invoke-Step '06-diagnostics.ps1' ("-Mode '$Mode' -Deep"))
+            [void](Invoke-Step '06-diagnostics.ps1' ("-Mode '$Mode' -Deep") -AllowedExitCode 2)
             Pause-Menu
             continue
         }

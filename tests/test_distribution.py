@@ -86,10 +86,13 @@ class DistributionTests(unittest.TestCase):
                     self.assertIn(f'{name}/shared/science-camera.py', archive.namelist())
                     self.assertIn(f'{name}/shared/science_reporting.py', archive.namelist())
                     self.assertIn(f'{name}/shared/science_graphical.py', archive.namelist())
+                    self.assertIn(f'{name}/shared/science_spyder_desktop.py', archive.namelist())
+                    self.assertIn(f'{name}/shared/science_validation.py', archive.namelist())
                     if platform == 'linux':
                         self.assertEqual(archive.getinfo(f'{name}/linux/00-menu.sh').external_attr >> 16, 0o100755)
                     if platform == 'windows':
                         self.assertIn(f'{name}/windows/10-remove-micromamba-executable.ps1', archive.namelist())
+                        self.assertIn(f'{name}/windows/SciencePayload.cs', archive.namelist())
                     archive.extractall(temp)
                 bundle = temp / name / platform
                 meta = json.loads((bundle / 'science-installer-release.json').read_text())

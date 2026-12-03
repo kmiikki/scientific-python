@@ -332,6 +332,7 @@ function Complete-ScienceInstallation {
     try {
         . (Join-Path $PSScriptRoot 'science-launcher-common.ps1')
         $env:Path = Get-ScienceSpyderPath -OriginalPath $env:Path -Science $layout.Science
+        Write-Host 'Running Quick Check, including the selected CUDA runtime when requested. No user input is required.'
         & $pythonExe -B (Join-Path $PSScriptRoot 'science-runtime-check.py') --quick --prefix $layout.Science --output (Join-Path $layout.Root 'science-runtime.json')
         if ($LASTEXITCODE -ne 0) { throw 'Runtime Quick Check failed. Run menu D for a redacted report.' }
         $runtimeResult=Read-ScienceJson (Join-Path $layout.Root 'science-runtime.json')

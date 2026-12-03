@@ -69,6 +69,7 @@ function Remove-ScienceCudaTool {
 }
 function Initialize-ScienceCudaTool {
     param($Layout)
+    Write-Host 'Preparing the isolated Conda CUDA solver. No user input is required.'
     $path=Get-ScienceOwnedCudaToolDirectory $Layout
     if(-not $path){
         $path=Get-ScienceCudaToolDirectory $Layout
@@ -84,10 +85,11 @@ function Initialize-ScienceCudaTool {
         $environment.CONDA_REGISTER_ENVS='false'
         $arguments=@('create','--no-rc','-r',$Layout.Root,'-p',$tool,'--override-channels','-c','conda-forge',
             '--strict-channel-priority','--no-pyc','-y')+$script:ScienceCudaToolRequests
-        $result=Invoke-ScienceNative $Layout.Micromamba $arguments $environment -Console
+        $result=Invoke-ScienceNative $Layout.Micromamba $arguments $environment -Console -Status 'Installing the isolated Conda tool environment'
         if($result.ExitCode -ne 0){throw 'Could not provision the isolated CUDA fallback.'}
     }
     if((Get-ScienceCudaToolStatus $Layout).state -cne 'ready'){throw 'CUDA fallback tool package identities could not be verified.'}
+    Write-Host 'Conda tool environment verified. Preparing the separate Science package solve.'
     $work=Join-Path $path 'work'
     Remove-ScienceCudaToolTree $work
     [void][IO.Directory]::CreateDirectory($work)
@@ -106,10 +108,15 @@ function Invoke-ScienceCudaBridge {
     $Request.driver=$Fallback.Settings.Driver
     $Request.architecture=$Fallback.Settings.Architecture
     $Request.cache=$Layout.Pkgs
+    $progress=Join-Path $work 'progress.txt'
+    if([IO.File]::Exists($progress)){[IO.File]::Delete($progress)}
+    if(-not $Console){$Request.progress=$progress}
+    else{$Request.Remove('progress')}
     $file=Join-Path $work 'request.json'
     Write-ScienceTransactionJson $file $Request
     $python=Join-Path $path 'tool/python.exe'
     $bridge=Join-Path (Get-ScienceSharedDirectory) 'science_conda_bridge.py'
     $envMap=@{Path=((Join-Path $path 'tool/Library/bin')+';'+$env:Path);TEMP=$work;TMP=$work;PYTHONIOENCODING='utf-8'}
-    return Invoke-ScienceNative $python @('-I',$bridge,$file) $envMap -Console:$Console
+    if($Console){return Invoke-ScienceNative $python @('-I',$bridge,$file) $envMap -Console}
+    return Invoke-ScienceNative $python @('-I',$bridge,$file) $envMap -Status 'Checking Conda NVIDIA virtual packages' -StatusPath $progress
 }

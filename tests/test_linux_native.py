@@ -293,6 +293,7 @@ class InstallationUiTests(unittest.TestCase):
                         patch.object(sys, 'argv', ['science-install.py', action]),
                         patch.object(Path, 'home', return_value=work),
                         patch.object(m, 'platform_guard'),
+                        patch.object(m, 'guard_science'),
                         patch.object(m, 'release', return_value=config),
                         patch.object(installer, 'detect', return_value={'prior': []}),
                         patch.object(installer, 'select', return_value=('Existing', root, root / 'bin/micromamba')),
@@ -308,7 +309,9 @@ class InstallationUiTests(unittest.TestCase):
                     self.assertEqual(text.count('Current                  Target'), 1)
                     self.assertLess(text.index('Current                  Target'),
                                     text.index('Fixture reached Micromamba validation.'))
-                    self.assertIn('The package manager shows the exact resolved target versions before approval.', text)
+                    instruction = ('Validation checks installed files and runs isolated probes.' if action == 'validate'
+                                   else 'The package manager shows the exact resolved target versions before approval.')
+                    self.assertIn(instruction, text)
                     heading = 'Scientific Python 10.20.300 (Ubuntu LTS)'
                     self.assertEqual(text.count(heading + '\n' + '=' * len(heading) + '\n\n'), 2)
                 self.assertFalse((root / 'envs/science').exists())

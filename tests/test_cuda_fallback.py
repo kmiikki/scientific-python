@@ -80,6 +80,51 @@ class CudaFallbackTests(unittest.TestCase):
         self.assertIn('--override-channels', remove)
         self.assertNotIn('--strict-channel-priority', remove)
         self.assertNotIn('--force', remove)
+        flexible = bridge.args('test-prefix', ['conda-forge'], existing=True, dry_run=True, update_all=True)
+        self.assertIn('--update-all', flexible)
+        self.assertNotIn('--no-pin', flexible)
+        self.assertNotIn('--yes', flexible)
+        for options in ({'existing': False}, {'existing': True, 'freeze': True},
+                        {'existing': True, 'operation': 'remove'}):
+            with self.assertRaises(ValueError):
+                bridge.args('test-prefix', ['conda-forge'], update_all=True, **options)
+
+    def test_interrupted_payload_keeps_completed_package_counters(self):
+        with tempfile.TemporaryDirectory() as name:
+            prefix = Path(name)
+            meta = prefix / 'conda-meta'
+            meta.mkdir()
+            (meta / 'history').touch()
+            for package in ('first', 'second'):
+                data = prefix / (package + '.bin')
+                data.write_bytes(b'checked')
+                row = {'name': package, 'version': '1', 'build': '0', 'subdir': 'noarch',
+                       'sha256': 'c' * 64, 'paths_data': {'paths': [
+                           {'_path': data.name, 'path_type': 'hardlink', 'sha256_in_prefix': records.sha(data)}]}}
+                (meta / f'{package}-1-0.json').write_text(json.dumps(row))
+
+            def cancel(stage, package, counts):
+                if package == 'second':
+                    raise KeyboardInterrupt
+
+            report = records.scan(prefix, deep=True, progress=cancel)
+            self.assertEqual(report['status'], 'INTERRUPTED')
+            self.assertEqual(report['payload_audit']['package_count'], 2)
+            self.assertEqual(report['payload_audit']['packages_processed'], 1)
+            self.assertEqual(report['payload_audit']['hashes_read'], 1)
+            self.assertEqual(report['payload_audit']['bytes_read'], len(b'checked'))
+
+    def test_only_legacy_installer_lock_files_are_exempt_from_history_replay(self):
+        transaction = 'science-transaction-' + '7' * 32
+        prefix = rf'C:\fixture\tmp\{transaction}'
+        for filename in ('explicit-local.txt', 'locked-environment.yml'):
+            argv = [r'C:\fixture\micromamba.exe', 'install', '--file', prefix + '\\' + filename]
+            self.assertTrue(bridge.legacy_locked_request({'cmd': argv}))
+        for path in (r'C:\fixture\locked-environment.yml', prefix + r'\my-requirements.txt',
+                     r'C:\fixture\tmp\science-transaction-fake\explicit-local.txt'):
+            self.assertFalse(bridge.legacy_locked_request({'cmd': ['micromamba', 'install', '--file', path]}))
+        self.assertFalse(bridge.legacy_locked_request({
+            'cmd': ['conda', 'install', '--file', prefix + r'\locked-environment.yml']}))
 
     def test_owned_tool_and_work_removed_without_touching_sibling(self):
         with tempfile.TemporaryDirectory() as tmp:

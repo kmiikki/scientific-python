@@ -4,9 +4,9 @@ GitHub's `main` tracks development. Work from the canonical checkout and its rev
 
 ## Continue development
 
-The current candidate is 0.9.4 RC3. On the Ubuntu development machine, run `git pull --ff-only` on `main` and record `git log -1 --oneline` with the next test. RC3 starts from `6014090426a42aaace7dc2a50dff18e920d57f96`. The updated checkout contains the candidate source, regression commands and sanitized evidence. [RC3 test outcomes and open checks](testing.md#094-rc3-verification)
+The current candidate is 0.9.4 RC4. On the Ubuntu development machine, run `git pull --ff-only` on `main` and record `git log -1 --oneline` with the next test. RC4 starts from `6fdb4fc832d058042082f579d2725713b26c3968`. The updated checkout contains the candidate source, regression commands and sanitized evidence. [RC4 test outcomes and open checks](testing.md#094-rc4-verification)
 
-Rebuild the three archives below and continue with native Ubuntu 24.04/26.04 installation and Update. Check the ownership receipt, Spyder's shortcut warning, GNOME/XDG launchers, **V** and **G**, plus relevant CUDA and Fontconfig cases. Keep Windows full **G** and original-session shortcut acceptance in their own test records. Add sanitized outcomes to the existing testing document. Keep private logs, environments, caches and credentials out of the checkout. Wait for practical acceptance before tagging or creating a GitHub Release.
+Rebuild the three archives below and continue with native Ubuntu 24.04/26.04 installation and Update. Check the ownership receipt, Spyder's shortcut warning, GNOME/XDG launchers, **V**, **G** and Remove, plus relevant CUDA and Fontconfig cases. On Windows, repeat **V** and the native optional CUDA plan review on the intended prefix. Add sanitized outcomes to the existing testing document. Keep private logs, environments, caches and credentials out of the checkout. Wait for practical acceptance before tagging or creating a GitHub Release.
 
 ## Development checks
 
@@ -22,7 +22,7 @@ Run from the updated Git checkout with Python 3, Bash, Git, Tar and GNU `sha256s
 
 ```bash
 mkdir -p reports
-output=$(mktemp -d "$PWD/reports/0.9.4-rc3.XXXXXX")
+output=$(mktemp -d "$PWD/reports/0.9.4-rc4.XXXXXX")
 (
   set -e -o pipefail
   source_root=$(mktemp -d)
@@ -31,16 +31,16 @@ output=$(mktemp -d "$PWD/reports/0.9.4-rc3.XXXXXX")
   cd "$source_root"
   python3 -B tools/audit_release.py
   python3 -B tools/build_distributions.py "$output"
-  python3 -B tools/build_distributions.py "$output" --candidate rc3
+  python3 -B tools/build_distributions.py "$output" --candidate rc4
 )
 ```
 
-The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`. The complete `scientific-python-0.9.4-rc3.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
+The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`, including the automated Spyder desktop driver. The complete `scientific-python-0.9.4-rc4.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
 
 ```bash
 (
   cd "$output" || exit 1
-  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc3.zip; do
+  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc4.zip; do
     python3 -B -m zipfile -t "$archive" || exit 1
     sha256sum -c "$archive.sha256" || exit 1
   done
@@ -61,4 +61,4 @@ Track Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Windows 11 / Windows PowerShell 5.1
 - On Windows, exercise Home and Safe, Unicode account/path cases supported by the installed tools, real NTFS rights and the Long Path UAC flow with a separate administrator. Verify the generated LongPathsEnabled command returns control to the original user's installer. Verify the root before and after elevation and access to a neighboring Safe environment. Use the user's OneDrive-managed Documents and Desktop to check the hook, **L — Repair Spyder launchers** and a real shortcut launch. Check that the selected Science starts with stock activation and record the OpenCL fields. Approve an incomplete-legacy move only in a disposable test root. Time fresh installation with normal Windows security and indexing settings.
 - On Ubuntu, verify GNOME and the Desktop shortcut in the logged-in user session. Review and record the ownership receipt phase and whether its executable path is absolute if the ownership error recurs. Confirm the results of an Update that changes the Spyder package. Where the previously documented font issue is relevant, follow the controlled [Fontconfig procedure](package-recovery.md#spyder-text-layout-failure-after-a-linux-upgrade).
 
-Use **PASS**, **FAIL**, **SKIP**, **NOT TESTED** or **MANUAL VERIFICATION REQUIRED** and record the tested platform and evidence. Qualify each native desktop separately from solver, portable PowerShell and synthetic fixture results. [Current results](testing.md#094-rc3-verification)
+Use **PASS**, **FAIL**, **SKIP**, **NOT TESTED**, **INTERRUPTED** or **MANUAL VERIFICATION REQUIRED** and record the tested platform and evidence. Qualify each native desktop separately from solver, portable PowerShell and synthetic fixture results. [Current results](testing.md#094-rc4-verification)

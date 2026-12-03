@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import time
 
 IDENTITY = ('name', 'version', 'build', 'subdir', 'sha256')
 TOKEN = re.compile(r'[A-Za-z0-9_.+!-]+')
@@ -106,12 +107,16 @@ def metadata(path, subdirs):
     return record, entries
 
 
-def sha(path):
+def sha(path, counters=None):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        observed = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if counters is not None:
+            counters['hashes_read'] += 1
+            counters['bytes_read'] += stream.tell()
+        return observed
 
 
-def inspect_entry(prefix, entry, parents, deep, package):
+def inspect_entry(prefix, entry, parents, deep, package, counters=None):
     name = entry['_path']
     path = prefix / name
     kind = entry['path_type']
@@ -128,7 +133,7 @@ def inspect_entry(prefix, entry, parents, deep, package):
         # older/absent menuinst installations. Verify the preserved bytes.
         if sys.platform.startswith('linux') and package == 'spyder-base' and name == 'Menu/spyder-menu.json':
             saved = path.with_suffix('.json.bak')
-            if not saved.is_symlink() and saved.is_file() and sha(saved) == entry.get('sha256_in_prefix'):
+            if not saved.is_symlink() and saved.is_file() and sha(saved, counters) == entry.get('sha256_in_prefix'):
                 return None
         return 'missing'
     if kind == 'legacy':
@@ -150,20 +155,26 @@ def inspect_entry(prefix, entry, parents, deep, package):
     # Conda archive hashes precede prefix rewriting. Only an installed digest
     # can prove installed content; pyc and entry points can be regenerated.
     digest = entry.get('sha256_in_prefix')
-    if deep and digest and kind == 'hardlink' and sha(path) != digest:
+    if deep and digest and kind == 'hardlink' and sha(path, counters) != digest:
         return 'modified'
     return None
 
 
-def scan(prefix, deep=False, *, subdirs=('linux-64', 'noarch')):
+def scan(prefix, deep=False, *, subdirs=('linux-64', 'noarch'), progress=None):
     prefix = Path(prefix).absolute()
     report = {'status': 'PASS', 'deep': deep, 'packages': [], 'findings': [], 'counts': {}}
     counts = Counter()
     parents = {}
     names = Counter()
+    counters = dict(packages_processed=0, package_count=0, hashes_read=0, unverified_entries=0,
+                    differences=0, bytes_read=0)
+    if deep:
+        report['payload_audit'] = counters
+        report['timings'] = {'metadata_seconds': 0., 'payload_seconds': 0.}
 
     def finding(reason, **details):
         counts[reason] += 1
+        counters['differences'] += 1
         if len(report['findings']) < 200:
             report['findings'].append({'reason': reason, **details})
 
@@ -176,21 +187,45 @@ def scan(prefix, deep=False, *, subdirs=('linux-64', 'noarch')):
         history = folder / 'history'
         if history.is_symlink() or not history.is_file():
             finding('invalid_history')
-        for path in sorted(folder.glob('*.json')):
+        paths = sorted(folder.glob('*.json'))
+        counters['package_count'] = len(paths)
+        for path in paths:
+            if progress:
+                progress('Package metadata', None, counters)
+            started = time.monotonic()
             try:
                 record, entries = metadata(path, subdirs)
             except (OSError, ValueError, RecursionError):
                 finding('invalid_record', record=path.name)
+                counters['packages_processed'] += 1
                 continue
+            finally:
+                if deep:
+                    report['timings']['metadata_seconds'] += time.monotonic() - started
             names[record['name']] += 1
             report['packages'].append({k: record[k] for k in IDENTITY})
-            for entry in entries:
-                try:
-                    reason = inspect_entry(prefix, entry, parents, deep, record['name'])
-                except (OSError, RuntimeError):
-                    reason = 'unreadable'
-                if reason:
-                    finding(reason, record=path.name, path=entry['_path'])
+            started = time.monotonic()
+            try:
+                for index, entry in enumerate(entries):
+                    if progress and index % 128 == 0:
+                        progress('Payload integrity', record['name'], counters)
+                    checked = counters['hashes_read']
+                    try:
+                        reason = inspect_entry(prefix, entry, parents, deep, record['name'], counters)
+                    except (OSError, RuntimeError):
+                        reason = 'unreadable'
+                    if reason:
+                        finding(reason, record=path.name, path=entry['_path'])
+                    elif deep and counters['hashes_read'] == checked:
+                        counters['unverified_entries'] += 1
+            finally:
+                if deep:
+                    report['timings']['payload_seconds'] += time.monotonic() - started
+            counters['packages_processed'] += 1
+    except KeyboardInterrupt:
+        if progress is None:
+            raise
+        report['interrupted'] = True
     except (OSError, ValueError, RuntimeError):
         finding('invalid_prefix')
     if not report['packages'] and not counts:
@@ -200,7 +235,7 @@ def scan(prefix, deep=False, *, subdirs=('linux-64', 'noarch')):
             finding('duplicate', name=name, count=count)
     report['counts'] = dict(counts)
     report['record_count'] = len(report['packages'])
-    report['status'] = 'FAIL' if counts else 'PASS'
+    report['status'] = 'INTERRUPTED' if report.get('interrupted') else 'FAIL' if counts else 'PASS'
     return report
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.4 RC4 development candidate
+
+- Show phase states, package and SHA-256 counts, runtime checks and elapsed time during **V — Validation**. Save checkpoints atomically and retain completed results on cancellation.
+- Verify Windows payloads in the installer host with bounded native .NET readers. Verify Spyder's moved launcher against its registered source digest and report the regenerated GTK loader cache as unverified.
+- Ship the shared Spyder desktop regression in both installers. **V** uses an isolated profile, while **G** remains the visible user acceptance route.
+- Show solver activity separately from native CUDA approval and transactions. An existing Windows installation can retry an unsatisfiable, hardware-verified Conda solve with flexible dependency updates. See the [RC4 evidence](docs/testing.md#094-rc4-verification).
+
 ## 0.9.4 RC3 development candidate
 
 - Start Spyder from **G — Graphical validation** with Spyder's own arguments and an isolated profile.

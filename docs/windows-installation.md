@@ -28,7 +28,8 @@ Double-click **Scientific Python science - Spyder** on the desktop, or run `scie
 ## Configuration and maintenance
 
 - **C — Package configuration location** displays the active JSON path. It usually resides at `%LOCALAPPDATA%\ScientificPython\science-release.json`. [Editing requests and manual package management](configuration.md)
-- **D — Diagnostics (redacted)** inspects the selected setup and includes OpenCV OpenCL status. Run **V — Validation** for deeper automatic package and runtime tests. Run **G — Graphical validation** to inspect the visible applications and record what you observed. [Testing and acceptance](testing.md)
+- **D — Diagnostics (redacted)** inspects the selected setup and includes OpenCV OpenCL status. **V — Validation** shows metadata, payload and runtime progress and opens a private automated Spyder window when available. Press Ctrl+C or Esc to preserve partial results and return to the menu. **G — Graphical validation** records your own inspection of the visible applications. [Testing and acceptance](testing.md)
+- With **PyTorch NVIDIA CUDA**, watch the phase text during driver checks, dependency solving and verification of the isolated Conda tool. The native Science plan prompts for approval separately. Review every proposed version or build change. [CUDA configuration](configuration.md#cuda-and-cep-46)
 - **R — Review or recover an interrupted installation** can finish a verified installation after a hook or launcher failure. It also reviews earlier interrupted package transactions. [Recovery guide](package-recovery.md)
 - **2 — Remove Spyder user settings** handles the current user's Spyder settings.
 - **U — USB Camera Test (optional)** tests DirectShow capture in a selected Science environment. [Camera testing](camera-testing.md)

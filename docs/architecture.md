@@ -4,6 +4,10 @@
 
 Scientific Python is a Micromamba frontend. Package management belongs to the package manager.
 
+### Progress and cancellation
+
+**No long-running operation shall remain silent to the user.** Announce each long phase before starting it. Show measured work with its unit and denominator when known. For an indivisible phase, show its name and elapsed time periodically. Label native approval explicitly and let the package manager display its own transaction plan and progress. Publish phase outcomes and preserve completed work reports on cancellation. Keep updates infrequent enough to avoid significant I/O and avoid unsupported percentages or completion estimates.
+
 | Component | Responsibility |
 |---|---|
 | Ubuntu Bash menu and host-Python installer | Configuration, layout, bootstrap, selected-prefix safety, CUDA policy, recovery, diagnostics, runtime checks and desktop integration |
@@ -39,7 +43,11 @@ Quick Check runs after installation. **V — Validation** checks package records
 
 The Windows **G** supervisor starts each Python worker behind a pipe gate and releases it after assigning it to a private Job Object. It observes Chromium-class windows owned by the job through launcher exit and normal window closure. Closing the job reaps its remaining processes. Linux starts each worker in a new process group and waits on the private browser process. Spyder sees only its own arguments before any Spyder import. The supervisor atomically replaces the report as results arrive and records the outcome of bounded workspace cleanup separately. [RC3 lifecycle and test evidence](testing.md#094-rc3-verification)
 
+**V** reads native package records and verifies installed bytes from the Windows installer host or Ubuntu host Python. Windows checks the leaf and its ancestors before each read. A bounded group of .NET readers shares immutable work for the current batch and combines results on the calling thread. Ubuntu keeps its streaming metadata and payload checks. The selected Science interpreter runs only the separate scientific and Spyder probes. Both platforms ship the same Spyder driver and record whether a desktop was available. Windows keeps existing diagnostic keys and adds `validation` and `spyder_desktop`. Ubuntu records the phase summary in `science-validation.json`. [Validation measures and report detail](testing.md#094-rc4-verification)
+
 ### CUDA and Conda
+
+Resolve packages independently for each platform. Windows and Ubuntu share the installer workflow, compatibility rules and validation standards. Their PyTorch, CUDA, NVCC and dependency versions follow the available conda-forge binaries, explicit requests and verified hardware on that platform. A qualified package combination on one platform establishes evidence for that platform. Keep future compatible updates available through the native solver.
 
 The CUDA profile uses the NVIDIA driver, CUDA capability, compute capability of all visible supported GPUs and repository package metadata. It tests Micromamba first. An unmet CEP 46 `__cuda_arch` requirement can select the scoped Conda fallback if the official NVIDIA plugin reports compatible real hardware. A driver or architecture incompatibility remains a solver or policy error. The fallback runs in an installer-owned maintenance directory and operates on the same Science prefix through Conda's native commands.
 

@@ -1,5 +1,65 @@
 # Testing and acceptance
 
+## 0.9.4 RC4 verification
+
+RC4 starts from `6fdb4fc832d058042082f579d2725713b26c3968`. The user reported that the RC3 Windows **G** round passed all 12 visual checks with successful workspace cleanup. Spyder's three visual results were **PASS** and their automatic state remained **NOT TESTED**. The RC4 trigger was a native Windows **V** run with over 10 minutes of silence. The PowerShell CPU counter continued to rise. The full duration was unknown. The user also observed silent CUDA solver phases before and after the isolated Conda tool was installed.
+
+### Windows validation performance
+
+All comparisons used one disposable Windows 11 Science prefix with the 45 default requests, 495 installed records, Windows PowerShell 5.1 and normal system security settings. The bounded benchmark used 11 package manifests including Python, OpenCV, numerical packages, reports and Spyder. The file cache was never forcibly flushed. Cached and initial runs differed sharply, so full single-reader and four-reader times are observations, with concurrent system activity uncontrolled.
+
+| Scope | Time | CPU | Hashes / unverified / differences |
+|---|---:|---:|---:|
+| RC3 PowerShell sample, warm | 8.325 s | 8.031 s | 7,509 / 3,963 / 1 |
+| RC4 native single-reader sample, same rules and warm dataset | 5.332 s | 5.219 s | 7,509 / 3,963 / 1 |
+| Final native rules, one reader, warm sample | 4.323 s | 4.172 s | 7,509 / 3,963 / 0 |
+| Final native rules, four readers, warm sample | 2.222 s | 6.719 s | 7,509 / 3,963 / 0 |
+| RC4 interim single-reader **V** payload, full | 613.686 s | — | 78,333 / 20,284 / 2 |
+| RC4 final four-reader **V** payload, full | 328.783 s | — | 78,332 / 20,285 / 0 |
+
+The sample covered 396,084,458 bytes. The instrumented RC3 sample attributed 0.602 s to relative path handling, 5.185 s to file and ancestor checks, and 1.684 s to opening, reading and hashing files. Instrumentation added overhead. An initial RC4 sample run took 134.254 s wall time and 7.922 s CPU. A separate earlier full single-reader run took 1,263.774 s wall time and 67.609 s CPU. These results show that filesystem wait can dominate. The measurements do not separate storage latency from filter drivers or background activity. Payload scanning has no overall timeout. The full RC3 payload scan was not completed for a paired comparison.
+
+The selected implementation keeps the Windows integrity authority in the installer host. It reads a manifest once, prepares small batches and uses at most four .NET readers. Each read checks the leaf and its directory chain for reparse points. It hashes actual file bytes and uses the installed checksum when available. Scope excludes generated and unverifiable entries explicitly. The known Spyder hook moves `gui-64.exe` onto `spyder.exe`. The launcher now passes only if its bytes match the expected installed checksum or the registered source launcher digest with the qualified hook. The hook remains independently checked. The GTK `loaders.cache` is regenerated for its prefix. Its regular-file presence is checked and the result counts as unverified. These explain the interim discrepancies.
+
+The final native **V** run took 401.283 s overall. Inventory took 0.348 s, metadata 15.775 s, payload 328.783 s, runtime 21.599 s and Spyder 32.987 s. It read 4,928,198,289 payload bytes at about 15.0 MB/s, with zero differences. Spyder passed the seven startup, IPython, F5, Debugger, Help, kernel restart and shutdown groups. A first desktop run timed out during the debug workflow, a standalone rerun passed, and the final menu run passed. A separate Ctrl+C run returned to the menu in 24.399 s and saved the interrupted payload phase, 157 of 495 completed packages, 18,363 hashes, 3,141 unverified entries and zero differences.
+
+### CUDA solver and hardware
+
+The native Windows CUDA case used an RTX A2000 with compute capability 8.6 and driver 591.86 exposing CUDA 13.1. Conda 26.10.0 and the NVIDIA virtual package plugin verified both values. The user-supplied failure was an unsatisfiable solve before a Science package transaction. It combined CUDA 12.9 runtime records, a retry restricted to CUDA 13.x, and PyTorch builds with other dependency constraints. Conda history also retained a complete 497-entry legacy locked replay. Its records made 451 entries outside the current request list look qualified. No extra explicit requests remained in this case after excluding the recognized installer-only replays. The solver preserves the configuration, normal Conda pins and other explicit history requests.
+
+| Windows binary-only solve | Outcome |
+|---|---|
+| Fresh PyTorch 2.15 / CUDA 12.9 | Unsatisfiable. The conda-forge catalog had Python 3.14 CUDA 12.9 builds for Linux and CUDA 13.4 builds for Windows. |
+| PyTorch 2.13 / CUDA 13.0 fresh and ordinary existing-prefix CUDA tries | Unsatisfiable under the observed constraints. The existing-prefix `--update-deps` attempts also failed. |
+| Existing-prefix `--update-all`, driver-native bound | PASS in 65.7 s. PyTorch 2.13 CUDA 12.8 with NVCC 12.8.93. 76 links and 36 unlinks. Version downgrades were CUDA 12.9 → 12.8, the two cudart records 12.9.79 → 12.8.90, setuptools 84.2.1 → 81.0.0, and pyqt5-sip 12.19.0 → 12.17.0. |
+| Existing-prefix `--update-all`, minor-compatible upper bound | PASS in 30.6 s. PyTorch 2.15 CUDA 13.4 with NVCC 13.4.92. 83 links and 38 unlinks. Only pyqt5-sip 12.19.0 → 12.17.0 was a version downgrade. |
+
+The existing-prefix probes used a disposable copy of the metadata. Both candidate profiles had fresh solver plans with Python 3.14 GIL, OpenCV 5.1 Qt6 and Spyder 6.1. They used conda-forge binaries. Only synthetic GPU kernels were compiled. RC4 tries the driver-native range first. An unsatisfiable Conda fallback can reconsider installed dependencies on an existing prefix. A qualifying minor-compatibility retry expands the upper bound without adding a lower bound. Science changes still require the native prompt. [PyTorch catalog](https://anaconda.org/conda-forge/pytorch/files) · [NVIDIA minor compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
+
+CUDA 13.4 passed PyTorch GPU matrix multiplication, host/device transfers, synchronization and the separate native NVCC kernel. The PTX-only kernel failed with CUDA error 222 for an unsupported toolchain. This profile requires a compatible JIT-capable driver for full CUDA acceptance. CUDA 12.9 standalone synthetic SASS and PTX probes passed on this hardware. The separate CUDA 12.8 / PyTorch 2.13 Science test passed GPU math and both synthetic NVCC execution modes. This driver-native plan lowers the CUDA runtime and redistributable components together for the selected PyTorch binary. PyTorch 2.13 declares `setuptools<82`. The solver selected the older Qt SIP package alongside PyQt5. FFmpeg remained GPL 9.x.
+
+| Desktop and scientific runtime checks | CUDA 12.8 / PyTorch 2.13 | CUDA 13.4 / PyTorch 2.15 |
+|---|---|---|
+| Scientific runtime | PASS including PyTorch GPU, FFmpeg video, PDF, HTML and headless kernel execution/restart | The individual scientific checks, PyTorch GPU and headless kernel passed. Full CUDA validation fails on PTX JIT. |
+| Matplotlib QtAgg and OpenCV HighGUI | Both PASS | Both PASS |
+| Spyder desktop | PASS all seven groups, including the editor, IPython, Help, breakpoint, step and continue | Startup PASS. The GUI's IPython kernel timed out, so the subsequent desktop groups remain unconfirmed. |
+
+An initial GPU desktop run used an inherited package-manager path. Validation now passes the verified selected Micromamba and its root explicitly. The 12.8 rerun reached a breakpoint before the dock's step action stalled. The shared driver now issues the actual debugger commands to the IPython console whose breakpoint is being verified. The final 12.8 desktop run passed. The 13.4 profile remains unsuitable for full CUDA acceptance on the tested driver.
+
+### Regressions and operation review
+
+- Windows PowerShell 5.1 passed all 10 fixture suites. The initial incomplete fixture copy lacked Linux files needed for a configuration comparison. The complete-source rerun passed. Native junction tests passed and the symbolic-link fixture was skipped because the account lacked link creation privilege. Synthetic missing and malformed Python executables left a successful native payload audit and a failed runtime stage.
+- Ubuntu under WSL used Ubuntu 22.04, Python 3.12.16 and hash-verified Micromamba 2.10.0. All 154 runnable tests passed and four platform or desktop cases were skipped. An early run exposed the missing existing Ubuntu V preview/log path, which was restored. WSL results cover automation. Ubuntu 24.04/26.04 desktop and GPU acceptance remain open.
+- An Edge regression run found an additional window inside the separate sentinel job. The three private test workers closed normally and the original sentinel window stayed open. The regression now checks survival of that original window and allows additional windows owned by the sentinel. All seven graphical regressions and the real Spyder G worker passed on rerun.
+- The responsiveness review covered install and update, Diagnostics, V, G, Recovery, Repair, Remove, Total Remove and hardware tests. RC4 adds announcements for Diagnostics, Quick Check, and CUDA inventory, resolution and Conda setup. Package transactions retain their native display. G keeps its case prompts and timeouts. Recovery uses the existing proposal and native solver flow. Total Remove keeps its inventory and deletion progress, and camera testing retains its own probe status.
+- The source and extracted-candidate audits passed. All three archives passed ZIP and SHA-256 checks, and all five distribution regressions passed from the extracted candidate. Rebuilding with the same Python and zlib runtime reproduced all archives byte for byte.
+
+### Continue acceptance
+
+- On the intended Windows prefix, review the actual native CUDA package plan and run **V** after separately approving any update. Verify the supported execution modes for the selected driver and plan. Recheck **G** on the extracted RC4 bundle. Preserve the existing Windows profile, launcher and removal acceptance checks in the [release checklist](release-checklist.md#native-acceptance-checklist).
+- On Ubuntu 24.04 and 26.04, run native fresh install, Update, owner receipt and shortcut checks, GNOME/XDG, **V**, **G** and Remove. Check relevant CUDA and Fontconfig cases in the desktop session.
+- In an isolated desktop Science prefix, the shipped Spyder driver can be run with `python -IB shared/science_spyder_desktop.py --output <report>`. Run `tests/verify_windows_powershell51.ps1` on Windows and `python3 -B -m unittest discover -s tests -v` with Micromamba on PATH for development regressions. Use the existing [ZIP and continuation instructions](release-checklist.md#continue-development).
+
 ## 0.9.4 RC3 verification
 
 RC3 starts from `6014090426a42aaace7dc2a50dff18e920d57f96` and addresses the four **G — Graphical validation** findings below. The package transaction, PowerShell hook, OneDrive integration and OpenCL migration remain covered by their existing regressions.
@@ -37,7 +97,7 @@ python -IB tests/test_graphical_validation.py -v
 Remove-Item Env:SCIENCE_GRAPHICAL_DESKTOP
 ```
 
-### RC3 acceptance still open
+### RC3 acceptance still open at initial delivery
 
 - **Windows 11 MANUAL VERIFICATION REQUIRED.** Run each visual case in **G** from the extracted Windows bundle with an actual user confirmation, and record filled-in Plotly, PDF and HTML results. Fresh finalization, the original-session shortcut launch, Home/Safe, separate UAC, a full **V** payload scan and large Total Remove retain their native acceptance requirements.
 - **Ubuntu 24.04 and 26.04 native desktop NOT TESTED.** Verify fresh install and Update, ownership receipt, the Spyder package's shortcut warning, GNOME/XDG launchers and **V** and **G** on disposable prefixes. Where applicable, check CUDA and the affected Fontconfig cache. WSL covers Linux regressions only.

@@ -626,7 +626,10 @@ def preflight(mode, root, mm, config, shortcut, validate=False):
                          ('python', '3.14.x (GIL)'), ('spyder', configured['spyder']), ('opencv', configured['opencv'] + ' (5.x Qt6)'),
                          ('ffmpeg', configured['ffmpeg'] + ' (9.x GPL)')]:
         print('{:12} {:24} {}'.format(name.capitalize(), values[name], target))
-    print('The package manager shows the exact resolved target versions before approval.\n')
+    if validate:
+        print('Validation checks installed files and runs isolated probes.\n')
+    else:
+        print('The package manager shows the exact resolved target versions before approval.\n')
     return action
 
 
@@ -694,19 +697,150 @@ def install_packages(root, config, **options):
     return m.sync(root, config, runner=logged_runner, **options)
 
 
-def run_runtime(root, mm, *, validate=False):
+def run_runtime(root, mm):
     output = root / 'science-runtime.json'
     # A stale PASS can never certify a new unsuccessful attempt.
     m.write_json(output, {'status': 'FAIL', 'checks': {}, 'reason': 'Runtime tests have not completed'})
     prefix = root / 'envs/science'
     args = [mm, '--no-rc', 'run', '-r', root, '-p', prefix, prefix / 'bin/python',
             BUNDLE / 'science-runtime-check.py', '--prefix', prefix, '--output', output]
-    args.extend(('--kernel',) if validate else ('--quick',))
-    result = logged_runner(args, env=m.isolated_env(root, mm), timeout=1800 if validate else 120)
+    args.append('--quick')
+    result = logged_runner(args, env=m.isolated_env(root, mm), timeout=120)
     print(result.stdout, end=''); print(result.stderr, end='', file=sys.stderr)
     report = json.loads(output.read_text())
     if result.returncode or report.get('status') not in ['PASS', 'PENDING']: raise m.InstallError('Runtime tests failed. See runtime report and detailed log.')
     return report
+
+
+def validate_science(root, mm, config, output, started):
+    shared = m.science_config.shared(BUNDLE)
+    validation = m.validation
+    prefix = root / 'envs/science'
+    output = output or root / 'science-validation.json'
+    m.safety.plain_path(output, missing=True)
+    names = ('Environment inventory', 'Package metadata', 'Payload integrity', 'Runtime validation',
+             'Spyder automated desktop', 'Workspace cleanup', 'Diagnostic report')
+    stages = {name: {'status': 'NOT TESTED', 'elapsed_seconds': None} for name in names}
+    report = {'schema': 5, 'collection_status': 'RUNNING',
+              'validation': {'status': 'RUNNING', 'stages': stages, 'interrupted_phase': None}}
+    phase = names[0]
+    workspace = None
+    lock = contextlib.ExitStack()
+    next_pulse = 0
+    phase_started = started
+    runtime_output = root / 'science-runtime.json'
+    desktop_output = root / 'science-spyder-desktop.json'
+
+    def save():
+        report['validation']['elapsed_seconds'] = round(time.monotonic() - started, 3)
+        m.write_json(output, report)
+
+    def phase_status(name, status):
+        nonlocal phase, phase_started
+        now = time.monotonic()
+        if status == 'RUNNING':
+            phase, phase_started = name, now
+        stages[name].update(status=status, elapsed_seconds=round(now - phase_started, 3))
+        print(f'{name}: {status} | elapsed {now - started:.1f} s', flush=True)
+        save()
+
+    def pulse(label, package=None, counts=None):
+        nonlocal next_pulse
+        now = time.monotonic()
+        if now < next_pulse:
+            return
+        next_pulse = now + 2
+        detail = ''
+        if counts is not None:
+            detail = (f' | {package or "records"} | packages {counts["packages_processed"]}/{counts["package_count"]}'
+                      f' | hashes {counts["hashes_read"]} | unverified {counts["unverified_entries"]}'
+                      f' | differences {counts["differences"]}')
+        print(f'  {label}{detail} | elapsed {now - started:.1f} s', flush=True)
+
+    def probe(script, arguments, timeout):
+        command = [mm, '--no-rc', 'run', '--no-capture-output', '-r', root, '-p', prefix,
+                   python, '-IB', script, *arguments]
+        return validation.run_probe(command, env=env, pulse=lambda: pulse(phase), timeout=timeout)
+
+    try:
+        phase_status(names[0], 'RUNNING')
+        print('Press Ctrl+C to cancel Validation and save its results.', flush=True)
+        m.guard_science(root)
+        lock.enter_context(m.locked(root))
+        if not mm:
+            raise m.InstallError('The selected Science environment lacks its Micromamba executable.')
+        check_micromamba(mm, root, config)
+        phase_status(names[0], 'PASS')
+        phase_status(names[1], 'RUNNING')
+        print('Payload integrity: scanning each package after reading its metadata.', flush=True)
+        integrity = m.record_check.scan(prefix, deep=True, progress=pulse)
+        report['integrity'] = integrity
+        report['payload_audit'] = integrity['payload_audit']
+        metadata_failed = any(reason in integrity['counts'] for reason in
+                              ('invalid_record', 'invalid_prefix', 'invalid_history', 'duplicate', 'empty_inventory'))
+        for name, seconds, status in (
+                (names[1], 'metadata_seconds', 'FAIL' if metadata_failed else 'PASS'),
+                (names[2], 'payload_seconds', integrity['status'])):
+            stages[name].update(status=status, elapsed_seconds=round(integrity['timings'][seconds], 3))
+            print(f'{name}: {status} ({stages[name]["elapsed_seconds"]:.1f} s)', flush=True)
+        if integrity.get('interrupted'):
+            phase = names[2]
+            raise KeyboardInterrupt
+        save()
+        phase_status(names[3], 'RUNNING')
+        python = prefix / 'bin/python'
+        if not python.is_file() or not python.resolve().is_relative_to(prefix):
+            raise m.InstallError('The selected Science Python is unavailable.')
+        workspace = Path(tempfile.mkdtemp(prefix='science-validation-'))
+        env = m.isolated_env(root, mm)
+        env.update(TMPDIR=str(workspace), TMP=str(workspace), TEMP=str(workspace),
+                   MPLCONFIGDIR=str(workspace / 'mpl'), PYTHONUNBUFFERED='1')
+        m.write_json(runtime_output, {'status': 'NOT TESTED', 'checks': {}})
+        code = probe(BUNDLE / 'science-runtime-check.py', ['--prefix', prefix, '--output', runtime_output,
+                                                          '--kernel', '--progress'], 1800)
+        report['runtime'] = m.record_check.read_object(runtime_output)
+        phase_status(names[3], 'PASS' if code == 0 and report['runtime']['status'] == 'PASS' else 'FAIL')
+        phase_status(names[4], 'RUNNING')
+        m.write_json(desktop_output, {'status': 'NOT TESTED', 'checks': {}})
+        code = probe(shared / 'science_spyder_desktop.py', ['--output', desktop_output], 210)
+        report['spyder_desktop'] = m.record_check.read_object(desktop_output)
+        phase_status(names[4], {0: 'PASS', 2: 'SKIP'}.get(code, 'FAIL'))
+    except KeyboardInterrupt:
+        report['validation']['interrupted_phase'] = phase
+        if phase in (names[3], names[4]):
+            with contextlib.suppress(ValueError, OSError):
+                key, path = ('runtime', runtime_output) if phase == names[3] else ('spyder_desktop', desktop_output)
+                report[key] = m.record_check.read_object(path)
+        if stages[phase]['status'] != 'INTERRUPTED':
+            phase_status(phase, 'INTERRUPTED')
+    except (OSError, ValueError, m.InstallError, subprocess.SubprocessError) as error:
+        report['validation']['error_type'] = type(error).__name__
+        print(f'Validation failed: {error}', flush=True)
+        phase_status(phase, 'FAIL')
+    finally:
+        phase_status(names[5], 'RUNNING')
+        cleanup = 'SKIP'
+        if workspace is not None:
+            try:
+                shutil.rmtree(workspace)
+                cleanup = 'PASS'
+            except OSError:
+                cleanup = 'FAIL'
+                report['validation']['remaining_workspace'] = str(workspace)
+        lock.close()
+        phase_status(names[5], cleanup)
+    phase_status(names[6], 'RUNNING')
+    failed = any(row['status'] == 'FAIL' for row in stages.values())
+    interrupted = report['validation']['interrupted_phase']
+    status = ('FAIL' if failed else 'INTERRUPTED' if interrupted else
+              'PASS' if stages[names[4]]['status'] == 'PASS' else 'MANUAL VERIFICATION REQUIRED')
+    report['collection_status'] = 'INTERRUPTED' if interrupted else 'SUCCESS'
+    report['validation']['status'] = status
+    phase_status(names[6], 'PASS')
+    if 'payload_audit' in report:
+        print('Payload summary: ' + json.dumps(report['payload_audit']), flush=True)
+    print(f'Validation: {status} | total {time.monotonic() - started:.1f} s\nReport: {output}', flush=True)
+    return {'FAIL': 1, 'PASS': 0}.get(status, 2)
 
 
 def finalize_launchers(root, mm, home, shortcut, launchers):
@@ -922,6 +1056,7 @@ def camera_launcher(arguments):
 
 
 def main():
+    validation_started = time.monotonic()
     if sys.argv[1:2] == ['camera']:
         return camera_launcher(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
@@ -931,6 +1066,10 @@ def main():
     parser.add_argument('--root', type=Path, help='Select a detected root for diagnostics or recovery.')
     parser.add_argument('--apply', action='store_true', help='Review and confirm the displayed recovery plan.')
     args = parser.parse_args()
+    if args.action == 'validate':
+        print('Validation starting. Verifying installer files and selecting an environment.', flush=True)
+    elif args.action == 'diagnostics':
+        print('Diagnostics starting. Checking the selected environment.', flush=True)
     recovery = args.action == 'repair'
     if (args.root and not (recovery or args.action == 'diagnostics')) or (args.apply and not recovery) or (args.deep and args.action != 'diagnostics'):
         parser.error('Invalid options for the selected action.')
@@ -1018,6 +1157,19 @@ def main():
         return subprocess.call([mm, '--no-rc', 'run', '--no-capture-output', '-r', root, '-p', prefix,
                                 python, '-IB', script, '--prefix', prefix, '--output', output],
                                env=m.isolated_env(root, mm))
+    if args.action == 'validate':
+        logdir = home / '.local/state/scientific-python/logs'
+        m.safety.plain_path(logdir, missing=True)
+        logdir.mkdir(parents=True, exist_ok=True)
+        log = logdir / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.log')
+        with os.fdopen(os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as stream:
+            log_lock = threading.Lock()
+            with contextlib.redirect_stdout(Tee(sys.stdout, stream, log_lock)), \
+                    contextlib.redirect_stderr(Tee(sys.stderr, stream, log_lock)):
+                preflight(mode, root, mm, config, None, validate=True)
+                code = validate_science(root, mm, config, args.output, validation_started)
+                print_installer_heading(config['InstallerVersion'])
+        return code
     if args.action == 'remove-science':
         return remove_action(root, mm, home)
     if args.action == 'remove-root':
@@ -1051,14 +1203,8 @@ def main():
         try:
             if root.exists():
                 session.enter_context(m.locked(root)); session_locked = True
-            preflight(mode, root, mm, config, shortcut, args.action == 'validate')
-            if args.action == 'validate':
-                check_micromamba(mm, root, config); step(3, 'PASS')
-                current_step = 6; step(6, 'RUNNING')
-                print('Checking installed package records and payload independently of package installation.', flush=True)
-                m.record_check.require_clean(root / 'envs/science', deep=True)
-                runtime = run_runtime(root, mm, validate=True); step(6, runtime.get('status', 'FAIL'))
-            else:
+            preflight(mode, root, mm, config, shortcut)
+            if args.action == 'install':
                 if mode != 'Existing':
                     if ask('Prepare installer-managed Micromamba in this root? [y/N]: ', 'n').lower() != 'y': raise m.InstallError('Preparation was not approved.')
                     m.bootstrap(root, config)

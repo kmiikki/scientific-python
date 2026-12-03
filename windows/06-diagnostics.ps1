@@ -1,5 +1,11 @@
 ﻿[CmdletBinding()]
 param([ValidateSet('Auto','Home','Safe')][string]$Mode='Auto',[string]$OutputDirectory,[switch]$Deep,[switch]$Graphical)
+if ($Deep) {
+    $validationClock=[Diagnostics.Stopwatch]::StartNew()
+    Write-Host 'Validation starting. Verifying installer files and selecting an environment.'
+} elseif (-not $Graphical) {
+    Write-Host 'Diagnostics starting. Verifying installer files.'
+}
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
 Assert-ScienceBundle $PSScriptRoot
 
@@ -38,10 +44,15 @@ if ($Graphical) {
         foreach ($name in $original.Keys) { [Environment]::SetEnvironmentVariable($name, $original[$name], 'Process') }
     }
 }
+if ($Deep) {
+    . (Join-Path $PSScriptRoot 'science-validation.ps1')
+    exit (Invoke-ScienceValidation $Mode $OutputDirectory $validationClock)
+}
 if (-not $OutputDirectory) { $OutputDirectory=Join-Path $PSScriptRoot ('diagnostics-'+(Get-Date -Format 'yyyyMMdd-HHmmss')) }
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $layout=Resolve-ExistingScienceLayout -Mode $Mode -Interactive
 $report=@{schema=12;os_version=[Environment]::OSVersion.Version.ToString();powershell=$PSVersionTable.PSVersion.ToString();release=$ScienceRelease.InstallerVersion;environment_found=[bool]$layout}
+Write-Host 'Diagnostics: environment inventory.'
 $inventory=Get-ScienceCleanupInventory $ScienceRelease.MicromambaSha256
 $report.micromamba_inventory=@($inventory.Roots|ForEach-Object {
     @{layout=$_.Mode;exe_hash_verified=$_.VerifiedExecutable;environment_count=$_.Environments.Count;unknown_count=$_.Unknown.Count}
@@ -53,7 +64,8 @@ if ($layout) {
     $report.cuda_fallback=Get-ScienceCudaToolStatus $layout
     $report.safe_paths=[bool](Test-SafeMicromambaPath $layout.Root)
     $report.context='isolated diagnostic child with supported launcher PATH; run the Python probe in Spyder to verify its kernel'
-    Set-SciencePackageDiagnostics $report $layout $OutputDirectory -Deep:$Deep
+    Write-Host 'Diagnostics: package metadata and runtime probe.'
+    Set-SciencePackageDiagnostics $report $layout $OutputDirectory
     $report.gtk=@()
     foreach ($relative in @('Library\bin\glib-2.0-0.dll','Library\bin\gdk-pixbuf-query-loaders.exe','Scripts\.librsvg-pre-unlink.bat','Library\lib\gdk-pixbuf-2.0\2.10.0\loaders.cache','Library\lib\gdk-pixbuf-2.0\2.10.0\loaders\libpixbufloader-svg.dll','Library\lib\gdk-pixbuf-2.0\2.10.0\loaders\libpixbufloader_svg.dll')) {
         $target=Join-Path $layout.Science $relative
@@ -64,10 +76,9 @@ if ($layout) {
     Write-Host ('OpenCV OpenCL: ' + ($report.opencl | ConvertTo-Json -Compress))
 }
 $report.collection_status='SUCCESS'
-$report.report_exit=if($Deep -and ($report.package_database_status -cne 'PASS' -or $report.runtime_status -cne 'PASS')){1}else{0}
+$report.report_exit=0
 # Allowlist only: no username, SID, hostname, full PATH, environment dump or raw logs.
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'diagnostics.json'),($report | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
 Write-Host "Redacted diagnostic files saved to: $OutputDirectory"
 
-if($Deep){Write-Host ('Validation package database: '+$report.package_database_status+'; runtime: '+$report.runtime_status)}
 exit $report.report_exit

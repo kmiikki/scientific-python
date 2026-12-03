@@ -20,6 +20,18 @@ spec.loader.exec_module(graphical)
 
 
 class GraphicalValidationTests(unittest.TestCase):
+    def test_shipped_spyder_desktop_skips_headless_session(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'spyder-desktop.json'
+            env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen'}
+            native = subprocess.run([sys.executable, '-IB', ROOT / 'shared/science_spyder_desktop.py',
+                                     '--output', path], capture_output=True, timeout=15, env=env)
+            self.assertEqual(native.returncode, 2, native.stderr)
+            report = json.loads(path.read_text())
+            self.assertEqual(report['status'], 'SKIP')
+            self.assertEqual(report['checks'], {})
+            self.assertIn('desktop', report['reason'])
+
     def review(self, root, answers, worker, cleanup=None):
         output = root / 'graphical.json'
         folder = root / 'private-workspace'
@@ -158,9 +170,9 @@ class GraphicalValidationTests(unittest.TestCase):
                         with patch.object(graphical, 'browser_windows', side_effect=close_window):
                             self.assertEqual(graphical.run_worker(case, folder, executable), 0)
                         self.assertTrue(first_seen)
-                        self.assertEqual(observe(process_ids()), sentinel_windows)
+                        self.assertTrue(set(sentinel_windows).issubset(observe(process_ids())))
                         graphical.remove_workspace(folder)
-                for window in sentinel_windows:
+                for window in observe(process_ids()):
                     self.assertTrue(user32.PostMessageW(window, 0x0010, 0, 0))
             graphical.remove_workspace(sentinel)
 

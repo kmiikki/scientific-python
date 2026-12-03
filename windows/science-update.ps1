@@ -123,8 +123,8 @@ function Assert-ScienceNotInUse {
 function Get-ScienceNvidiaCudaHardware {
     $nvidia=Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if(-not $nvidia){throw 'PyTorch CUDA requires nvidia-smi and a working NVIDIA driver.'}
-    $driver=Invoke-ScienceNative $nvidia.Source @('--query','-u','-x')
-    $devices=Invoke-ScienceNative $nvidia.Source @('--query-gpu=compute_cap','--format=csv,noheader')
+    $driver=Invoke-ScienceNative $nvidia.Source @('--query','-u','-x') -Status 'Checking the NVIDIA driver CUDA capability'
+    $devices=Invoke-ScienceNative $nvidia.Source @('--query-gpu=compute_cap','--format=csv,noheader') -Status 'Checking GPU compute capability'
     $versionMatches=[regex]::Matches($driver.Stdout,'<cuda_version>\s*([1-9]\d*\.\d+)\s*</cuda_version>')
     $releaseMatches=[regex]::Matches($driver.Stdout,'<driver_version>\s*([1-9]\d*(?:\.\d+){1,3})\s*</driver_version>')
     $capabilities=@($devices.Stdout.Trim() -split '\r?\n' | ForEach-Object {$_.Trim()})
@@ -142,7 +142,7 @@ function Get-ScienceCudaVirtualPackages {
     param($Layout,[hashtable]$Overrides=@{})
     $environment=@{MAMBA_ROOT_PREFIX=$Layout.Root;CONDA_PKGS_DIRS=$Layout.Pkgs}
     foreach($name in $Overrides.Keys){$environment[$name]=$Overrides[$name]}
-    $info=Invoke-ScienceNative $Layout.Micromamba @('info','--no-rc','-r',$Layout.Root,'--json') $environment
+    $info=Invoke-ScienceNative $Layout.Micromamba @('info','--no-rc','-r',$Layout.Root,'--json') $environment -Status 'Checking Micromamba CUDA virtual packages and CEP 46 support'
     if($info.ExitCode -ne 0){throw 'Could not verify CUDA compatibility in Micromamba.'}
     $result=@{}
     foreach($row in (ConvertFrom-ScienceTransactionJson $info.Stdout).'virtual packages'){
@@ -214,9 +214,13 @@ function Assert-ScienceCudaSolution {
     return $true
 }
 
+function Format-ScienceElapsed([TimeSpan]$Elapsed){
+    return ('{0:00}:{1:00}:{2:00}' -f [Math]::Floor($Elapsed.TotalHours),$Elapsed.Minutes,$Elapsed.Seconds)
+}
+
 function Invoke-ScienceNative {
     param([string]$Executable, [string[]]$Arguments, [hashtable]$Environment=@{},
-        [switch]$Console, [int]$TimeoutSeconds=0)
+        [switch]$Console, [int]$TimeoutSeconds=0, [string]$Status, [string]$StatusPath, [scriptblock]$OnWait)
     $info=[Diagnostics.ProcessStartInfo]::new()
     $info.FileName=$Executable
     $info.Arguments=(@($Arguments | ForEach-Object { ConvertTo-ScienceWindowsArgument $_ }) -join ' ')
@@ -234,6 +238,9 @@ function Invoke-ScienceNative {
     $process=[Diagnostics.Process]::new()
     $process.StartInfo=$info
     $started=$false
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $nextPulse=2
+    if($Status){Write-Host "$Status. No user input is required."}
     try {
         $started=$process.Start()
         if(-not $started){throw "Could not start $Executable."}
@@ -241,10 +248,31 @@ function Invoke-ScienceNative {
             $out=$process.StandardOutput.ReadToEndAsync()
             $err=$process.StandardError.ReadToEndAsync()
         }
-        if($TimeoutSeconds -gt 0){
-            if(-not $process.WaitForExit($TimeoutSeconds*1000)){throw "Diagnostic process timed out: $Executable"}
-        } else {
-            while(-not $process.WaitForExit(250)){}
+        while(-not $process.WaitForExit(250)){
+            if($OnWait){& $OnWait}
+            if($TimeoutSeconds -gt 0 -and $clock.Elapsed.TotalSeconds -ge $TimeoutSeconds){
+                throw "Diagnostic process timed out: $Executable"
+            }
+            if($StatusPath -and [IO.File]::Exists($StatusPath)){
+                try{
+                    $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+                    $stream=[IO.File]::Open($StatusPath,'Open','Read',$share)
+                    try{$changed=([IO.StreamReader]::new($stream)).ReadToEnd()}finally{$stream.Dispose()}
+                }catch [IO.IOException]{$changed=$null}
+                if($changed -and $changed -cne $Status){
+                    $Status=$changed
+                    Write-Host "$Status. No user input is required."
+                    $nextPulse=$clock.Elapsed.TotalSeconds+2
+                }
+            }
+            if($Status -and $clock.Elapsed.TotalSeconds -ge $nextPulse){
+                Write-Host ("  {0} | elapsed {1}" -f $Status,(Format-ScienceElapsed $clock.Elapsed))
+                $nextPulse=$clock.Elapsed.TotalSeconds+2
+            }
+        }
+        if($Status){
+            $outcome=if($process.ExitCode -eq 0){'done'}else{"exit $($process.ExitCode)"}
+            Write-Host ("{0}: {1} ({2})" -f $Status,$outcome,(Format-ScienceElapsed $clock.Elapsed))
         }
         if($Console){return @{ExitCode=$process.ExitCode}}
         return @{ExitCode=$process.ExitCode;Stdout=$out.GetAwaiter().GetResult();Stderr=$err.GetAwaiter().GetResult()}
@@ -271,7 +299,7 @@ function Get-ScienceMambaEnvironment {
 }
 
 function Get-ScienceRecords {
-    param([string]$Prefix, $Problems=$null)
+    param([string]$Prefix, $Problems=$null, [scriptblock]$Progress)
     $records=@{}
     if(-not [IO.Directory]::Exists($Prefix)){return $records}
     $meta=Join-Path $Prefix 'conda-meta'
@@ -291,6 +319,7 @@ function Get-ScienceRecords {
             if($null -eq $Problems){throw ('Invalid or duplicate installed package record: '+$file.Name)}
             $Problems.Add('invalid-or-duplicate-record')
         }
+        if($Progress){& $Progress $records.Count}
     }
     if(-not $records.Count){throw 'Science has no installed package records.'}
     return $records
@@ -401,8 +430,17 @@ function Get-ScienceNativeResult {
         $Request.dry_run=-not $Console
         return Invoke-ScienceCudaBridge $Layout $Fallback $Request -Console:$Console
     }
-    if(-not $Console){$Arguments+=@('--dry-run','--json')}
+    if(-not $Console){
+        $Arguments+=@('--dry-run','--json')
+        $status=if($Fallback){'Micromamba CUDA compatibility dry-run'}else{'Micromamba package dry-run'}
+        return Invoke-ScienceNative $Layout.Micromamba $Arguments $Environment -Status $status
+    }
     return Invoke-ScienceNative $Layout.Micromamba $Arguments $Environment -Console:$Console
+}
+
+function Test-ScienceNativeUnsatisfiable($Result) {
+    return ($Result.ExitCode -ne 0 -and
+        ($Result.Stdout+$Result.Stderr) -match '\b(?:LibMambaUnsatisfiableError|UnsatisfiableError)\b')
 }
 
 function Get-ScienceHistoryStamp {
@@ -556,7 +594,6 @@ function Invoke-ScienceEnvironmentSync {
         }
 
         $solverSpecs=@($solvePackages)
-        $runtimeRetry=$false
         if($cuda){
             $solverSpecs+=@("cuda-version<$($cuda.RuntimeLimit)","cuda-arch<=$($cuda.Architecture)")
         }
@@ -573,14 +610,36 @@ function Invoke-ScienceEnvironmentSync {
                 $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
                 $conflict=$probe.Stdout+$probe.Stderr
             }
+            $canRefresh=$cuda -and $existing -and $fallback.Tool
+            if($canRefresh -and (Test-ScienceNativeUnsatisfiable $probe)){
+                # The driver-native range takes priority over minor compatibility.
+                $request.update_all=$true
+                Write-Host "Conda is reconsidering installed dependencies with CUDA below $($cuda.RuntimeLimit). No user input is required."
+                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                $conflict=$probe.Stdout+$probe.Stderr
+            }
             if($probe.ExitCode -ne 0 -and $cuda -and $cuda.MinorLimit -and
                 $configuration.Channels -ccontains 'conda-forge' -and $conflict -match '\bcuda-version\b'){
-                $solverSpecs=$solvePackages+@("conda-forge::cuda-version>=13,<$($cuda.MinorLimit)","cuda-arch<=$($cuda.Architecture)")
+                # Expand the upper bound for a qualified driver. Keep older CUDA
+                # series eligible, as the Linux solver does.
+                $solverSpecs=$solvePackages+@("cuda-version<$($cuda.MinorLimit)","cuda-arch<=$($cuda.Architecture)")
                 $request.specs=$solverSpecs
+                $request.update_all=$false
+                Write-Host "Trying the verified CUDA minor-compatibility range below $($cuda.MinorLimit), including earlier series. No user input is required."
                 $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
-                $runtimeRetry=$true
+                if($canRefresh -and (Test-ScienceNativeUnsatisfiable $probe)){
+                    $request.update_all=$true
+                    Write-Host "Conda is reconsidering installed dependencies with CUDA below $($cuda.MinorLimit). No user input is required."
+                    $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                }
             }
-            if($probe.ExitCode -ne 0){throw "Native package solve failed (exit $($probe.ExitCode)). $($probe.Stderr) $($probe.Stdout)"}
+            if($probe.ExitCode -ne 0){
+                if($cuda){
+                    throw "No compatible CUDA package plan was found for the verified driver, GPU and requested packages. The solver returned exit $($probe.ExitCode) before any Science package transaction. $($probe.Stderr) $($probe.Stdout)"
+                }
+                throw "Native package solve failed (exit $($probe.ExitCode)). $($probe.Stderr) $($probe.Stdout)"
+            }
+            Write-Host 'Science package preview calculated. Checking the proposed package identities.'
             $plan=ConvertFrom-ScienceTransactionJson $probe.Stdout
             $requiresPackageApproval=[bool]@(@($plan.actions.LINK)+@($plan.actions.UNLINK) | Where-Object {$_}).Count
             if($plan.success -ne $true){throw 'The native tool did not report a successful plan.'}
@@ -599,7 +658,7 @@ function Invoke-ScienceEnvironmentSync {
             Assert-ScienceRequestedPackages $projected $Packages $configuration
             if($cuda){
                 $minor=Assert-ScienceCudaSolution $projected $cuda -Probe
-                if($minor -or $runtimeRetry){
+                if($minor){
                     Write-Warning 'CUDA 13 uses driver minor-version compatibility. New driver features and PTX JIT may require a newer NVIDIA driver.'
                 }
             }
@@ -614,6 +673,7 @@ function Invoke-ScienceEnvironmentSync {
         try {
             if($existing -and -not $RemovePyTorch){$guard=Start-ScienceGtkGuard $Layout $before}
             $start=[Diagnostics.Stopwatch]::StartNew()
+            Write-Host 'Opening the native Science package plan. Review the plan and answer the package manager when prompted.'
             $result=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request -Console
             Write-Host ('Package manager elapsed: {0:n1} seconds' -f $start.Elapsed.TotalSeconds)
         } finally {
@@ -622,6 +682,7 @@ function Invoke-ScienceEnvironmentSync {
         if($result.ExitCode -ne 0){
             throw "Package manager exited with code $($result.ExitCode). Use menu R to review the saved operation."
         }
+        Write-Host 'Native Science package command finished. Verifying installed state before finalization.'
         if(-not $existing -and -not [IO.Directory]::Exists((Join-Path $Layout.Science 'conda-meta'))){
             if((Get-SciencePrefixIdentity $Layout) -ceq $state.science_prefix_identity -and
                 -not @(Get-ChildItem -LiteralPath $Layout.Science -Force).Count){
@@ -683,11 +744,6 @@ function Invoke-ScienceEnvironmentSync {
 }
 . (Join-Path $PSScriptRoot 'science-cuda-solver.ps1')
 
-function Get-SciencePayloadPath {
-    param([string]$Prefix,[string]$Relative)
-    if (-not $Relative -or $Relative -match '[\\:*?"<>|\x00-\x1f]' -or $Relative -match '(^|/)(\.{0,2}|[^/]*[. ]|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.[^/]*)?)(/|$)') {throw 'Unsafe path in package manifest.'}
-    return [IO.Path]::Combine($Prefix, $Relative.Replace('/',[IO.Path]::DirectorySeparatorChar))
-}
 function Get-ScienceRecoveryDigest {
     param([string]$Path)
     Assert-ScienceRegularPath $Path
@@ -696,51 +752,33 @@ function Get-ScienceRecoveryDigest {
     finally {$sha.Dispose(); $stream.Dispose()}
 }
 function Get-ScienceDeepPayloadReport {
-    param([string]$Prefix,$Records)
-    $checked=0; $unverified=0; $differences=0; $packages=@{}
-    foreach($r in $Records.Values){
-        if($r.paths_data.paths -isnot [array]){$unverified++;continue}
-        $installed=@{}
-        $aliases=@{}
-        if($r.noarch -ceq 'python' -and $r.files -is [array]){
-            foreach($file in $r.files){
-                if($file -isnot [string]){continue}
-                $path=$file.Replace('\','/')
-                $installed[$path]=$true
-                $alias=if($path -cmatch '^Lib/site-packages/(.+)$'){'site-packages/'+$Matches[1]}
-                       elseif($path -cmatch '^Scripts/(.+)$'){'python-scripts/'+$Matches[1]}
-                if($alias){$aliases[$alias]=@($aliases[$alias] | Where-Object {$_})+@($path)}
-            }
-        }
-        foreach($entry in $r.paths_data.paths){
-            $rel=[string]$entry._path
-            # These files are generated or modified by Python or reviewed Windows post-link hooks.
-            if($rel -match '\.(pyc|pyo)$' -or $entry.path_type -cne 'hardlink' -or
-               ($r.name -ceq 'spyder-base' -and $rel -imatch '^(Menu/spyder-menu\.json|Scripts/(gui-64\.exe|spyder-script\.py))$')){$unverified++;continue}
-            if($installed.Count -and -not $installed.ContainsKey($rel)){
-                $candidates=@($aliases[$rel] | Where-Object {$_})
-                if($candidates.Count -ne 1){
-                    $differences++; $packages[$r.name]=1+[int]$packages[$r.name]
-                    continue
-                }
-                $rel=$candidates[0]
-            }
-            $expected=[string]$entry.sha256_in_prefix
-            if(-not $expected -and -not $entry.prefix_placeholder){$expected=[string]$entry.sha256}
-            if($expected -cnotmatch '^[a-f0-9]{64}$'){$unverified++;continue}
-            try {
-                $path=Get-SciencePayloadPath $Prefix $rel
-                $observed=Get-ScienceRecoveryDigest $path
-                $checked++
-                if($observed -ceq $expected){continue}
-            }catch{}
-            $differences++; $packages[$r.name]=1+[int]$packages[$r.name]
-        }
+    param([string]$Prefix,$Records,[scriptblock]$Progress,[ValidateRange(1,4)][int]$Readers=4)
+    if(-not ('SciencePayload' -as [type])){
+        Add-Type -Path (Join-Path $PSScriptRoot 'SciencePayload.cs') -ErrorAction Stop
     }
-    return @{hashes_read=$checked;unverified_entries=$unverified;differences=$differences;package_difference_counts=$packages}
+    $scanner=[SciencePayload]::new($Prefix,$Readers)
+    $batchSize=if($Progress){64}else{128}
+    try {
+        foreach($r in ($Records.Values | Sort-Object name)){
+            $scanner.BeginPackage([string]$r.name,$r)
+            do {
+                if($Progress){& $Progress $scanner $r.name}
+                $complete=$scanner.ScanBatch($batchSize)
+            } until($complete)
+        }
+        return (Get-SciencePayloadSnapshot $scanner $Records.Count)
+    } finally {$scanner.Dispose()}
+}
+
+function Get-SciencePayloadSnapshot {
+    param($Scanner,[int]$Total)
+    return @{hashes_read=$Scanner.HashesRead;unverified_entries=$Scanner.Unverified;differences=$Scanner.Differences
+        generated_caches=$Scanner.GeneratedCaches
+        package_difference_counts=$Scanner.PackageDifferences; bytes_read=$Scanner.BytesRead
+        packages_processed=$Scanner.PackagesProcessed; package_count=$Total}
 }
 function Set-SciencePackageDiagnostics {
-    param([hashtable]$Report,$Layout,[string]$OutputDirectory,[switch]$Deep)
+    param([hashtable]$Report,$Layout,[string]$OutputDirectory)
     $problems=[Collections.Generic.List[string]]::new()
     $records=$null
     try {
@@ -763,10 +801,6 @@ function Set-SciencePackageDiagnostics {
             @{name=$row.name;version=$row.version;build=$row.build;subdir=$row.subdir}
         })
     } catch {$problems.Add('unreadable-package-metadata')}
-    if($Deep -and $records){
-        $Report.payload_audit=Get-ScienceDeepPayloadReport $Layout.Science $records
-        if($Report.payload_audit.differences){$problems.Add('payload-differences-need-review')}
-    }
     $Report.package_database_issues=@($problems.ToArray())
     $Report.package_database_status=if($problems.Count){'REPAIR_REQUIRED'}else{'PASS'}
     $Report.runtime_status='UNAVAILABLE'
@@ -778,9 +812,9 @@ function Set-SciencePackageDiagnostics {
             $path=Get-ScienceSpyderPath -OriginalPath $env:Path -Science $Layout.Science
             $probe=@('-I','-B',(Join-Path $PSScriptRoot 'science-runtime-check.py'),
                 '--prefix',$Layout.Science,'--output',(Join-Path $OutputDirectory 'runtime.json'))
-            if(-not $Deep){$probe+=@('--quick','--opencl')}
+            $probe+=@('--quick','--opencl')
             $start=[Diagnostics.Stopwatch]::StartNew()
-            $result=Invoke-ScienceNative $python $probe @{PATH=$path} -TimeoutSeconds 900
+            $result=Invoke-ScienceNative $python $probe @{PATH=$path} -TimeoutSeconds 900 -Status 'Running the diagnostic Quick Check'
             $Report.validation_seconds=[Math]::Round($start.Elapsed.TotalSeconds,1)
             $Report.runtime_probe_exit=$result.ExitCode
             $Report.runtime_status=if($result.ExitCode -eq 0){'PASS'}else{'FAIL'}

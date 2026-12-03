@@ -39,6 +39,8 @@ The Linux CUDA profile requests NVCC, target headers and device-link libraries. 
 
 A short synchronized PyTorch GPU calculation checks the installed CUDA runtime during a normal CUDA installation. Test NVCC, PTX JIT and GUI workflows separately with **Validation**. Prior testing showed working CUDA 13.4 native GPU code with a driver that rejected PTX 9.4 JIT. CUDA 12.9 passed NVCC, PTX 8.8 and Triton JIT on the tested RTX 5060 Ti. See [testing](testing.md#093-candidate-acceptance) and [known platform limits](known-limitations.md).
 
+On Windows, the installer tries the driver-native runtime range first. An unsatisfiable Conda fallback on an existing prefix can reconsider installed dependencies while retaining explicit requirements and normal package pins. A qualified minor-compatibility retry expands the upper runtime bound. Conda displays the actual version changes for approval. Review that plan and run **V** afterwards to check both NVCC machine code and PTX JIT. [Windows RC4 measurements](testing.md#cuda-solver-and-hardware)
+
 ## Manual package management
 
 Close Spyder, kernels and other Science processes. Use the root, executable and prefix displayed by **Info** or **Diagnostics**. The following examples use the Ubuntu Recommended or Windows Home layout, with conda-forge as the configured channel. Replace all three paths and channel arguments if your layout differs. Leave off `-y` so you can review each operation.

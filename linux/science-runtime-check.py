@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import traceback
 
@@ -264,7 +265,7 @@ def startup_report(prefix):
     return startup.run(prefix, Path.home() / '.local/bin/science-spyder')
 
 
-def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
+def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False, progress=None):
     report = {'schema': 4, 'checks': {}, 'hardware_camera': {'status': 'SKIP', 'reason': 'No hardware access requested'}}
     report['external_tools'] = {name: bool(shutil.which(name)) for name in ['v4l2-ctl', 'udevadm', 'mkvmerge', 'fuser', 'lsusb', 'strace', 'xrandr']}
     report['external_tools']['gnu_time'] = Path('/usr/bin/time').is_file()
@@ -278,6 +279,9 @@ def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
     else:
         report['checks']['gui'] = {'status': 'SKIP', 'reason': 'No desktop display or GUI check not requested'}
     for stage in selected:
+        if progress:
+            print(f'  {stage}: RUNNING', flush=True)
+            started = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix='science-probe-') as tmp:
                 env = os.environ.copy()
@@ -302,7 +306,13 @@ def run_checks(prefix, use_kernel=False, gui_auto=False, quick=False):
                 report['checks'][stage] = value
         except subprocess.TimeoutExpired:
             report['checks'][stage] = {'status': 'FAIL', 'reason': 'Probe timed out'}
-        print(stage + ': ' + report['checks'][stage]['status'], flush=True)
+        row = report['checks'][stage]
+        if progress:
+            row['elapsed_seconds'] = round(time.monotonic() - started, 3)
+            print(f'  {stage}: {row["status"]} ({row["elapsed_seconds"]:.1f} s)', flush=True)
+            progress(report)
+        else:
+            print(stage + ': ' + row['status'], flush=True)
         if stage == 'opencl' and report['checks'][stage]['status'] == 'PASS':
             print('OpenCV OpenCL: ' + json.dumps(report['checks'][stage]['details']), flush=True)
     if gui_auto:
@@ -326,6 +336,7 @@ def main():
     parser.add_argument('--kernel', action='store_true')
     parser.add_argument('--gui-auto', action='store_true')
     parser.add_argument('--quick', action='store_true')
+    parser.add_argument('--progress', action='store_true', help='Show and save completed runtime checks.')
     parser.add_argument('--stage', choices=STAGES)
     args = parser.parse_args()
     if args.stage:
@@ -341,10 +352,22 @@ def main():
         print('SCIENCE_RESULT=' + json.dumps(result), flush=True)
         # All probes and kernel resources have been explicitly closed above.
         os._exit(0 if result['status'] in ('PASS', 'SKIP') else 1)
-    report = run_checks(args.prefix, args.kernel, args.gui_auto, quick=args.quick)
+    if args.progress:
+        shared = BUNDLE / 'shared' if (BUNDLE / 'shared').is_dir() else BUNDLE.parent / 'shared'
+        spec = importlib.util.spec_from_file_location('science_validation', shared / 'science_validation.py')
+        validation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validation)
+
+        def checkpoint(result):
+            validation.write_report(args.output, {**result, 'status': 'RUNNING'})
+    report = run_checks(args.prefix, args.kernel, args.gui_auto, quick=args.quick,
+                        progress=checkpoint if args.progress else None)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+        if args.progress:
+            validation.write_report(args.output, report)
+        else:
+            args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return 0 if report['status'] in ['PASS', 'PENDING'] else 1
 
 

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from packaging.version import Version
 
 IMPORTS = ('numpy scipy pandas matplotlib seaborn sympy statsmodels sklearn skimage cv2 PIL '
@@ -58,11 +59,14 @@ def package_selection(prefix,imports=(),records=None):
     return _package_report.coverage(_user,_DEFAULTS,package_records(prefix) if records is None else records,imports)
 
 
-def checks(prefix=None, gui=False, quick=False, inspect_opencl=False):
+def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=None):
     prefix = Path(prefix or sys.prefix).resolve()
     result = {'schema': 12, 'scope': 'quick' if quick else 'validation',
               'checks': {}, 'versions': {}, 'tools': {}, 'optional': {}}
     def check(name, fn):
+        started = time.monotonic()
+        if progress:
+            print(f'  {name}: RUNNING', flush=True)
         try:
             value = fn()
             if value is False: raise RuntimeError('unexpected_result')
@@ -72,6 +76,13 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False):
             # Do not serialize messages, tracebacks, device names or environment values.
             result['checks'][name] = {'status': 'FAIL', 'error_type': type(exc).__name__}
             return None
+        finally:
+            if progress:
+                row = result['checks'].get(name)
+                if row is not None:
+                    row['elapsed_seconds'] = round(time.monotonic() - started, 3)
+                    print(f'  {name}: {row["status"]} ({row["elapsed_seconds"]:.1f} s)', flush=True)
+                    progress(result)
     check('interpreter_prefix', lambda: Path(sys.prefix).resolve() == prefix)
     check('python_release_gil', lambda: sys.version_info[:2] == tuple(map(int,RELEASE['Python'].split('.'))) and not bool(__import__('sysconfig').get_config_var('Py_GIL_DISABLED')))
     imports=[]
@@ -98,6 +109,9 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False):
             compiled = check('cuda_development', lambda: _package_report.cuda_compiler_probe(prefix, capability))
             if compiled is not None:
                 result['optional']['cuda_development'] = compiled
+                jit = check('cuda_ptx_jit', lambda: _package_report.cuda_compiler_probe(prefix, capability, ptx=True))
+                if jit is not None:
+                    result['optional']['cuda_ptx_jit'] = jit
         imports.extend({'package': name, 'module': 'torch', 'status': result['checks']['pytorch_backend']['status']}
                        for name in sorted(torch_requests))
     result['package_selection']=package_selection(prefix,imports,records)
@@ -129,7 +143,15 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False):
         result['success'] = all(check['status'] == 'PASS' for check in result['checks'].values())
         return result
 
+    if progress:
+        print('  PDF and HTML reporting: RUNNING', flush=True)
+    started = time.monotonic()
     result['checks']['reporting'] = _package_report.reporting_probe(_names)
+    if progress:
+        row = result['checks']['reporting']
+        row['elapsed_seconds'] = round(time.monotonic() - started, 3)
+        print(f'  PDF and HTML reporting: {row["status"]} ({row["elapsed_seconds"]:.1f} s)', flush=True)
+        progress(result)
     check('spyder_kernels_console', lambda: _package_report.spyder_kernel_probe(prefix))
     ff=tools['ffmpeg']; probe=tools['ffprobe']
     def capabilities():
@@ -184,13 +206,24 @@ if __name__=='__main__':
     parser.add_argument('--gui',action='store_true')
     parser.add_argument('--quick', action='store_true', help='Run installation smoke checks without media or compiler validation.')
     parser.add_argument('--opencl', action='store_true', help='Include OpenCV OpenCL status in a diagnostic Quick Check.')
+    parser.add_argument('--progress', action='store_true', help='Show and save completed runtime checks.')
     args=parser.parse_args()
     if args.quick and args.gui:
         parser.error('--gui requires the full Validation run.')
-    try: result=checks(args.prefix,args.gui,args.quick,args.opencl)
+    if args.progress:
+        spec = importlib.util.spec_from_file_location('science_validation', _shared/'science_validation.py')
+        validation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validation)
+        output = Path(args.output) if args.output else None
+        def checkpoint(result):
+            validation.write_report(output, {**result, 'success': False, 'status': 'RUNNING'})
+    try: result=checks(args.prefix,args.gui,args.quick,args.opencl,checkpoint if args.progress else None)
     except Exception as exc:
         result={'success':False,'error_type':type(exc).__name__,'package_selection':package_selection(Path(args.prefix or sys.prefix))}
     payload=json.dumps(result,ensure_ascii=True,indent=2)
-    if args.output: Path(args.output).write_text(payload+'\n',encoding='utf-8')
-    print(payload)
+    if args.progress:
+        validation.write_report(output, result)
+    else:
+        if args.output: Path(args.output).write_text(payload+'\n',encoding='utf-8')
+        print(payload)
     sys.exit(0 if result['success'] else 1)

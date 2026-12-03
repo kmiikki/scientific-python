@@ -96,26 +96,34 @@ def pytorch_backend(specs):
     return next(iter(backends), 'none')
 
 
-CUDA = """#include <cuda_runtime.h>
+CUDA = r"""#include <cuda_runtime.h>
 #include <cstdio>
 __global__ void add(int *v) { v[threadIdx.x] = 3 * threadIdx.x + 1; }
+bool checked(cudaError_t result) {
+    if (result == cudaSuccess) return true;
+    std::fprintf(stderr, "%s (%d)\n", cudaGetErrorString(result), int(result));
+    return false;
+}
 int main() {
     int *d, h[16];
-    if (cudaMalloc(&d, sizeof h) != cudaSuccess) return 1;
+    if (!checked(cudaMalloc(&d, sizeof h))) return 1;
     add<<<1,16>>>(d);
-    if (cudaDeviceSynchronize() != cudaSuccess || cudaMemcpy(h, d, sizeof h, cudaMemcpyDeviceToHost) != cudaSuccess) return 2;
-    if (cudaFree(d) != cudaSuccess) return 3;
+    if (!checked(cudaGetLastError())) return 2;
+    if (!checked(cudaDeviceSynchronize()) || !checked(cudaMemcpy(h, d, sizeof h, cudaMemcpyDeviceToHost))) return 2;
+    if (!checked(cudaFree(d))) return 3;
     for (int i=0; i<16; ++i) if (h[i] != 3*i+1) return 4;
     std::puts("verified 16 GPU values");
 }
 """
 
 
-def cuda_compiler_probe(prefix, capability=None):
+def cuda_compiler_probe(prefix, capability=None, *, ptx=False):
     """Compile a synthetic kernel with this prefix and validate its results on the GPU."""
     prefix = Path(prefix).resolve()
     nvcc = prefix / ('Library/bin/nvcc.exe' if os.name == 'nt' else 'bin/nvcc')
     architecture = 'sm_' + ''.join(str(v) for v in capability) if capability else 'native'
+    if ptx and not capability:
+        raise ValueError('PTX JIT validation needs the detected GPU compute capability.')
     host = prefix / 'bin/x86_64-conda-linux-gnu-c++'
     cuda_129 = os.name != 'nt' and any((prefix / 'conda-meta').glob('cuda-version-12.9-*.json'))
     if cuda_129 and not host.is_file():
@@ -125,7 +133,12 @@ def cuda_compiler_probe(prefix, capability=None):
         source = root / 'acceptance.cu'
         executable = root / ('cuda-check.exe' if os.name == 'nt' else 'cuda-check')
         source.write_text(CUDA, encoding='ascii')
-        cmd = [nvcc, '-arch=' + architecture]
+        if capability:
+            virtual = architecture.replace('sm_', 'compute_')
+            target = virtual if ptx else architecture
+            cmd = [nvcc, f'--generate-code=arch={virtual},code={target}']
+        else:
+            cmd = [nvcc, '-arch=' + architecture]
         if cuda_129:
             cmd.extend(('-ccbin', host))
         cmd.extend((source, '-o', executable))
@@ -134,10 +147,13 @@ def cuda_compiler_probe(prefix, capability=None):
             reason = next((line for line in (result.stdout + result.stderr).splitlines()
                            if 'error' in line.lower() or 'fatal' in line.lower()), 'compiler failed')
             raise RuntimeError(reason[:240])
-        output = subprocess.check_output([executable], cwd=root, text=True, timeout=30)
-        if output.strip() != 'verified 16 GPU values':
+        execution = subprocess.run([executable], cwd=root, capture_output=True, text=True, timeout=30)
+        if execution.returncode:
+            raise RuntimeError(execution.stderr.strip()[:240] or f'GPU probe exited {execution.returncode}.')
+        if execution.stdout.strip() != 'verified 16 GPU values':
             raise RuntimeError('Incorrect CUDA result')
-    return {'compiled': True, 'kernel_executed': True, 'checked_values': 16, 'architecture': architecture}
+    return {'compiled': True, 'kernel_executed': True, 'checked_values': 16,
+            'architecture': target if ptx else architecture, 'ptx_jit': ptx}
 
 
 def pytorch_probe(requested, backend=None):

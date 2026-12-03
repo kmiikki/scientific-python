@@ -71,7 +71,7 @@ function Assert-TestConsoleOperation($Arguments,$Environment,$Console,$TimeoutSe
     Check ($Environment.CONDA_PKGS_DIRS -ceq $fixture.Layout.Pkgs) 'Shared package cache missing.'
 }
 function Invoke-ScienceNative {
-    param($Executable,[string[]]$Arguments,$Environment,[switch]$Console,$TimeoutSeconds)
+    param($Executable,[string[]]$Arguments,$Environment,[switch]$Console,$TimeoutSeconds,$Status,$StatusPath,$OnWait)
     $fixture.Calls.Add(@{Arguments=$Arguments;Console=[bool]$Console;Timeout=$TimeoutSeconds;Environment=$Environment})
     if($fixture.TestCuda -and -not $Console){
         Check ($Arguments -ccontains '--dry-run' -and $Arguments -ccontains 'cuda-arch<=12.0') 'Hardware constraints absent from the CEP probe.'
@@ -104,8 +104,17 @@ function Initialize-ScienceCudaTool {
 }
 function Invoke-ScienceCudaBridge {
     param($Layout,$Fallback,$Request,[switch]$Console)
-    Check ($Request.specs -ccontains 'cuda-version<13.1' -and $Request.specs -ccontains 'cuda-arch<=12.0') 'Native Conda hardware constraints missing.'
+    $bound=@($Request.specs | Where-Object {$_ -like 'cuda-version*'})
+    Check ($bound.Count -eq 1 -and $bound[0] -cin @('cuda-version<13.1','cuda-version<14.0') -and
+        $Request.specs -ccontains 'cuda-arch<=12.0') 'Native Conda hardware constraints missing.'
     $fixture.CondaModes.Add([bool]$Console)
+    if($fixture.CudaConflict){
+        $fixture.CudaAttempts.Add("$Console|$([bool]$Request.update_all)|$($bound[0])")
+        if($fixture.CudaConflict -eq 'always' -or -not $Request.update_all -or $bound[0] -cne 'cuda-version<14.0'){
+            Check (-not $Console) 'A rejected solve reached native approval.'
+            return @{ExitCode=1;Stdout='{"exception_name":"LibMambaUnsatisfiableError","message":"cuda-version conflict"}';Stderr=''}
+        }
+    }
     if(-not $Console){
         $names=@($fixture.Configuration.ScientificPackages | ForEach-Object {Get-ScienceSpecName $_})+@('cuda-nvcc')
         $rows=@(foreach($name in $names){@{name=$name;version='1.0';build_string='0'}})
@@ -254,6 +263,36 @@ try {
     Check (Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'CEP fallback install failed.'
     Check ($fixture.Calls.Count -eq 1 -and $fixture.Condas -eq 1 -and ($fixture.CondaModes -join ',') -ceq 'False,True') 'Unexpected CEP fallback invocation sequence.'
     Write-Host 'PASS CEP failure selects one hardware-constrained Conda probe and interactive native operation'
+
+    foreach($conflict in 'recoverable','always'){
+        $fixture=New-Fixture
+        $layout=$fixture.Layout
+        Check (Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'Baseline Science fixture could not be created.'
+        Set-TestConfiguration $fixture ($fixture.Configuration.ScientificPackages+@("pytorch[build='cuda*']"))
+        $fixture.TestCuda=$true
+        $fixture.Condas=0
+        $fixture.CudaConflict=$conflict
+        $fixture.CudaAttempts=[Collections.Generic.List[string]]::new()
+        $fixture.CondaModes=[Collections.Generic.List[bool]]::new()
+        if($conflict -eq 'recoverable'){
+            Check (Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'Flexible Conda solve failed.'
+            Check (($fixture.CudaAttempts -join ',') -ceq
+                'False|False|cuda-version<13.1,False|True|cuda-version<13.1,False|False|cuda-version<14.0,False|True|cuda-version<14.0,True|True|cuda-version<14.0') 'The approved native action did not match the successful retry.'
+        }else{
+            $before=Get-ScienceFileSha256 $layout.State
+            try {Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages;throw 'Expected an unsatisfiable solve.'}
+            catch {Check ($_.Exception.Message -like '*No compatible CUDA package plan*') "Unexpected error: $_"}
+            Check (($fixture.CondaModes -notcontains $true) -and (Get-ScienceFileSha256 $layout.State) -ceq $before) 'An impossible CUDA solve modified the Science transaction state.'
+        }
+    }
+    Write-Host 'PASS CUDA normal and flexible solves keep older runtime series eligible and preserve native approval'
+
+    $scriptText='Start-Sleep -Milliseconds 2300; [Console]::WriteLine(''{"success":true}'')'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($scriptText))
+    $messages=@(& $realNative (Join-Path $PSHOME 'powershell.exe') @('-NoProfile','-EncodedCommand',$encoded) @{} -Status 'Synthetic CUDA solve' 6>&1)
+    Check (($messages[-1].Stdout.Trim() -ceq '{"success":true}') -and $messages[-1].ExitCode -eq 0) 'Progress corrupted the captured native JSON.'
+    Check ((($messages | ForEach-Object {$_.ToString()}) -join '|') -match 'Synthetic CUDA solve\. No user input is required\..*elapsed') 'The slow native solve did not show a start and periodic elapsed time.'
+    Write-Host 'PASS captured native solve reports progress without changing its JSON'
 
     $fixture=New-Fixture
     $layout=$fixture.Layout

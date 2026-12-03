@@ -60,6 +60,10 @@ _bridge_spec = importlib.util.spec_from_file_location(
     'science_conda_bridge', science_config.shared(BUNDLE) / 'science_conda_bridge.py')
 conda_bridge = importlib.util.module_from_spec(_bridge_spec)
 _bridge_spec.loader.exec_module(conda_bridge)
+_validation_spec = importlib.util.spec_from_file_location(
+    'science_validation', science_config.shared(BUNDLE) / 'science_validation.py')
+validation = importlib.util.module_from_spec(_validation_spec)
+_validation_spec.loader.exec_module(validation)
 conda_torch_names = frozenset({'pytorch', 'pytorch-cpu', 'pytorch-gpu'})
 
 
@@ -905,7 +909,8 @@ def claim_prefix(root, prefix, mm, fresh):
 
 
 def solve_cuda(root, prefix, mm, config, before, command, requested, runner, env, stack, *, repair, freeze):
-    settings = cuda_solver_settings(mm, root, runner, env)
+    with validation.waiting('Checking GPU, driver and Micromamba CUDA virtual packages'):
+        settings = cuda_solver_settings(mm, root, runner, env)
     env.update(settings['overrides'])
     direct = {spec_name(request) for request in requested}
     requested.extend(name for name in CUDA_DEVELOPMENT if name not in direct)
@@ -917,13 +922,15 @@ def solve_cuda(root, prefix, mm, config, before, command, requested, runner, env
     def dry_run():
         nonlocal fallback
         if fallback is None:
-            result = runner([*command, '--dry-run', '--json', *requested], env=env)
+            with validation.waiting('Micromamba CUDA compatibility dry-run'):
+                result = runner([*command, '--dry-run', '--json', *requested], env=env)
             if result.returncode and not settings['native_arch'] and solver_conflict(result, r'\b__cuda_arch\b'):
                 print('Checking compatible CUDA packages using the isolated Conda CEP 46 fallback.', flush=True)
                 fallback = cuda_solver.Solver(root, mm, settings, conda_bridge, safety, write_json, runner, env, stack)
             else:
                 return result
-        return fallback.probe(prefix, config['Channels'], requested, freeze=freeze, repair=repair)
+        with validation.waiting('Checking Conda NVIDIA virtual packages and solving CUDA dependencies'):
+            return fallback.probe(prefix, config['Channels'], requested, freeze=freeze, repair=repair)
 
     result = dry_run()
     if result.returncode and settings['minor_limit'] and cuda_runtime_conflict(result):
