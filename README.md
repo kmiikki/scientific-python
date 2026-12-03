@@ -2,7 +2,7 @@
 
 Scientific Python Environment is a menu-driven frontend for Micromamba on Ubuntu and Windows. It sets up a user-owned scientific Python workspace with Spyder, IPython, JupyterLab, numerical libraries, image and video tools, and optional PyTorch. Micromamba resolves, displays, downloads and applies package changes using its normal cache. For a CUDA profile that needs CEP 46 support, a verified, isolated Conda tool can perform the same operation.
 
-**0.9.4 RC2 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation. Use **V — Validation** for deeper automatic checks and **G — Graphical validation** to confirm visible tests in your desktop session. [Current results](docs/testing.md#094-rc2-verification)
+**0.9.4 RC3 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation. Use **V — Validation** for deeper automatic checks and **G — Graphical validation** to confirm visible tests in your desktop session. [Current results](docs/testing.md#094-rc3-verification)
 
 [Ubuntu installation](docs/ubuntu-installation.md) · [Windows installation](docs/windows-installation.md) · [Package configuration and manual management](docs/configuration.md) · [Diagnostics and recovery](docs/package-recovery.md) · [Architecture](docs/architecture.md)
 

@@ -23,9 +23,7 @@ graphical = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(graphical)
 
 
-def drive(folder):
-    sys.argv = ['spyder', '--new-instance']
-    CONF = graphical.configure_spyder()
+def install_driver(folder, CONF):
     CONF.set('main', 'prompt_on_exit', False)
     CONF.set('main', 'show_internal_errors', False)
     CONF.set('debugger', 'pdb_stop_first_line', False)
@@ -33,7 +31,6 @@ def drive(folder):
     from qtpy.QtWidgets import QApplication
     from qtpy.QtWebEngineWidgets import QWebEngineView
     from spyder.app.mainwindow import MainWindow
-    from spyder.app.start import main
     from spyder.api.plugins import Plugins
     from spyder.plugins.ipythonconsole.widgets.client import ClientWidget
     results = {}
@@ -152,14 +149,32 @@ def drive(folder):
                 start()
         QTimer.singleShot(1000, wait_for_window)
     MainWindow.__init__ = initialize
+
+
+def drive(folder, worker_args):
+    if worker_args:
+        configure = graphical.configure_spyder
+
+        def configure_with_driver():
+            conf = configure()
+            install_driver(folder, conf)
+            return conf
+
+        graphical.configure_spyder = configure_with_driver
+        sys.argv = [str(graphical.__file__), '--worker', 'spyder', *worker_args[1:]]
+        return graphical.main()
     sys.argv = ['spyder', '--new-instance']
-    main()
+    install_driver(folder, graphical.configure_spyder())
+    from spyder.app.start import main
+
+    return main()
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == '--child':
-        drive(Path(sys.argv[2]))
-        return 0
+    if len(sys.argv) >= 3 and sys.argv[1] == '--child':
+        return drive(Path(sys.argv[2]), sys.argv[3:])
+    if sys.argv[1:] and sys.argv[1] != '--graphical-worker':
+        raise SystemExit('Usage: spyder_desktop_acceptance.py [--graphical-worker [--browser PATH]]')
     prefix = Path(sys.prefix)
     windows = os.name == 'nt'
     if not (prefix / ('Scripts/spyder.exe' if windows else 'bin/spyder')).is_file():
@@ -192,12 +207,13 @@ def main():
                    PATH=os.pathsep.join([*map(str, bin_paths), env['PATH']]))
         env.pop('FONTCONFIG_FILE', None)
         env.pop('FONTCONFIG_PATH', None)
-        with graphical.windows_job() if windows else contextlib.nullcontext() as attach:
-            process = subprocess.Popen([sys.executable, '-IB', str(Path(__file__).resolve()), '--child', str(work)],
+        with graphical.windows_job() if windows else contextlib.nullcontext() as job:
+            command = [sys.executable, '-IB', str(Path(__file__).resolve()), '--child', str(work), *sys.argv[1:]]
+            process = subprocess.Popen(command,
                                        cwd=work, env=env, start_new_session=not windows)
             try:
-                if attach:
-                    attach(process)
+                if job:
+                    job[0](process)
                 code = process.wait(160)
             except subprocess.TimeoutExpired:
                 print('Spyder desktop regression timed out.', flush=True)

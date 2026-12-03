@@ -1,5 +1,49 @@
 # Testing and acceptance
 
+## 0.9.4 RC3 verification
+
+RC3 starts from `6014090426a42aaace7dc2a50dff18e920d57f96` and addresses the four **G — Graphical validation** findings below. The package transaction, PowerShell hook, OneDrive integration and OpenCL migration remain covered by their existing regressions.
+
+The user reported a successful RC2 Windows Update on 3 December 2026. The native package transaction took 333.6 seconds and met all 45 direct requests. Quick Check, finalization, the OneDrive Documents hook and Desktop shortcut, the `science-spyder` command, the launcher script and legacy OpenCL migration passed. In RC2 **G**, the user confirmed QtAgg, OpenCV HighGUI and Video, PyQt5, PySide6, QtWebEngine and Jinja2. The user later confirmed the Plotly 3D view after accidentally submitting Enter. Spyder failed at startup, Help and Debugger were untested, the PDF result was unconfirmed and cleanup failed.
+
+| Finding | Cause and correction |
+|---|---|
+| G01 Spyder | Spyder's `spyder.app.start` calls its argument parser at import time. The old worker allowed configuration imports to occur with the installer's arguments still in `sys.argv`. Set Spyder's arguments before configuration and restore the worker's arguments on return. Give only the browser workers the detected browser path. Use the selected Science interpreter and a private home, configuration and kernel environment. |
+| G02 Browser lifetime and cleanup | The previous supervisor could attach the worker to its job after Python had already started executing. It also treated the browser launcher exit as the end of the graphical test. Gate the Windows worker before normal Python site setup, then observe visible Chromium windows by job membership. After normal close, the job reaps remaining private processes. Linux uses a new process group and the private browser process. RC2 cleanup encountered WinError 32 on an Edge BITS temporary file inside the PDF worker's private Temp directory. The process holding that original handle is unknown. Disable optional browser background networking, component updates and background mode for the private invocation, and retry transient Windows directory locks for up to 6.3 seconds of delay. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Chromium user data directories](https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md) |
+| G03 Report persistence | The old report write came after the temporary directory context exited. A cleanup exception could discard all collected results. Atomically replace `<root>/science-graphical-validation.json` at startup, after each worker or skip, after each visual answer and after cleanup. Keep worker status, return code and error separate from automatic and visual checks. A timeout or cleanup error fails the aggregate. An omitted or blank response remains **SKIP**. With incomplete confirmations the aggregate stays **MANUAL VERIFICATION REQUIRED** unless a failure already determines it. A retained workspace path appears in the local report. |
+| G04 OpenCV Qt6 shutdown | The image and video already worked in RC2. The worker now checks window visibility before submitting another video frame and pumps one final HighGUI event after destroying the windows. Qt emits the observed `QThreadStorage` diagnostic if thread-local data remains after its registered destructor has gone away. The exact upstream component owning each slot is unknown. Keep the warning visible and evaluate window closure and exit status independently. [Qt thread storage](https://doc.qt.io/qt-6/qthreadstorage.html) · [Qt diagnostic implementation](https://github.com/qt/qtbase/blob/dev/src/corelib/thread/qthreadstorage.cpp) |
+
+### RC3 recorded outcomes
+
+| Scope | Result |
+|---|---|
+| Windows 11 isolated Science | A fresh default solve linked all 45 direct requests. The running Science installation was outside the test layout. A test-only offline recreation initially misread an explicit package list. With the header fixed, that list linked alphabetically and the GTK post-link could not load `gmodule-2.0-0.dll` before its dependency was linked. Micromamba rolled back the attempt. The native regression uses the regular dependency solve. |
+| Windows PowerShell 5.1 | All 10 fixture suites passed, including menu dispatch. An initial run from the synchronized checkout failed its regular-path guard. The rerun used a local NTFS copy. |
+| Windows Spyder 6.1.9 | The unmodified RC2 worker reproduced the argument parser error and returned 2. Both RC3 `--worker spyder` variants passed, with and without the legacy `--browser` argument. Seven groups passed in each run, covering startup, connected IPython, the editor's F5 action, breakpoint/step/continue, rendered QtWebEngine Help, kernel restart and orderly shutdown. |
+| Windows Edge 158 | The opt-in desktop regression observed real private Plotly, PDF and HTML windows after worker exit and closed them with the standard window-close message. A pre-existing separate test profile stayed open. The actual Edge launcher remained active while its private window was visible and returned 0 on close in a separate probe. Immediate cleanup in that probe hit WinError 32 on an Edge cache journal. The probe passed with production retries. The original BITS lock did not recur. All six graphical regressions passed, including the real file-lock retry and fixtures for early exit, timeout, skipped and blank responses, cancellation and persistent cleanup failure. |
+| Windows installer menu **G** | The normal Windows PowerShell 5.1 menu selected an isolated Home Science interpreter and displayed the real OpenCV HighGUI and Video windows. Both closed via a standard window-close message and returned 0. Qt6 printed the same thread-storage warnings in both cases. Blank visual answers remained **SKIP**, cleanup passed and the root report and menu return were verified. |
+| Ubuntu 22.04 under WSL | Python 3.12.16 and checksum-verified Micromamba 2.10.0 ran 155 cases, with 151 passing and four skipped. The skips cover PowerShell, native Qt/Fontconfig and the two Windows-only graphical regressions. An initial bootstrap download returned HTTP 404. The pinned release archive passed both checksum checks on retry. |
+| Distributions | All three archives passed ZIP integrity and SHA-256 verification. The extracted candidate passed its source audit and all five distribution tests. The archives and checksum sidecars rebuilt byte-for-byte from that extracted source using the same Python and zlib runtime. |
+
+### RC3 regression commands
+
+In an isolated Science environment on the Windows desktop, run the following from the source checkout. The first pair drives the same worker argument parser used by **G**. The browser test opens private Edge or Chromium windows, checks them by process ownership and closes them programmatically. Human checks of content and interactions belong in the menu's visual result.
+
+```powershell
+python -IB tests/spyder_desktop_acceptance.py --graphical-worker
+python -IB tests/spyder_desktop_acceptance.py --graphical-worker --browser 'C:\path to\msedge.exe'
+$env:SCIENCE_GRAPHICAL_DESKTOP = '1'
+python -IB tests/test_graphical_validation.py -v
+Remove-Item Env:SCIENCE_GRAPHICAL_DESKTOP
+```
+
+### RC3 acceptance still open
+
+- **Windows 11 MANUAL VERIFICATION REQUIRED.** Run each visual case in **G** from the extracted Windows bundle with an actual user confirmation, and record filled-in Plotly, PDF and HTML results. Fresh finalization, the original-session shortcut launch, Home/Safe, separate UAC, a full **V** payload scan and large Total Remove retain their native acceptance requirements.
+- **Ubuntu 24.04 and 26.04 native desktop NOT TESTED.** Verify fresh install and Update, ownership receipt, the Spyder package's shortcut warning, GNOME/XDG launchers and **V** and **G** on disposable prefixes. Where applicable, check CUDA and the affected Fontconfig cache. WSL covers Linux regressions only.
+
+Use the [development handoff and build commands](release-checklist.md#continue-development) to continue from GitHub on Ubuntu.
+
 ## 0.9.4 RC2 verification
 
 The RC2 task starts from `889711c55b1cd444f7ed15c4813daf62d1e37dc4`. It covers Windows hook finalization, OneDrive integration, interrupted 0.9.3 ownership recovery, the Ubuntu shortcut and ownership reports, retirement of the installer OpenCL patch, visible validation, Total Remove progress and source-based distribution builds. The changes preserve Micromamba's native plan, approval, cache and transaction. The scoped Conda fallback remains available for CEP 46 / CUDA.

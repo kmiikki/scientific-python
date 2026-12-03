@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 CASES = {
@@ -31,6 +32,7 @@ CASES = {
     'pdf': {'ReportLab and pypdf': 'Review the generated PDF with its chart and table, then close it.'},
     'html': {'Jinja2': 'Review the synthetic HTML report and interact with its chart, then close it.'},
 }
+BROWSER_CASES = ('plotly', 'pdf', 'html')
 
 
 class Unavailable(Exception):
@@ -72,7 +74,6 @@ def qtagg(interactive=False):
 
 
 def highgui(interactive=False, video=False):
-    import time
     import cv2
     import numpy as np
 
@@ -91,6 +92,11 @@ def highgui(interactive=False, video=False):
             raise RuntimeError('HighGUI window did not appear.')
         start = time.monotonic()
         while interactive:
+            try:
+                if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                    break
+            except cv2.error:  # Some builds remove the window before querying its visibility.
+                break
             if video:
                 pos = int((time.monotonic() - start) * 110) % 310
                 frame = image.copy()
@@ -98,14 +104,10 @@ def highgui(interactive=False, video=False):
                 cv2.imshow(title, frame)
             if cv2.waitKey(30) == 27:
                 break
-            try:
-                if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
-                    break
-            except cv2.error:  # Some builds remove the window before querying its visibility.
-                break
         return {'version': cv2.__version__, 'backend': backend, 'shown': True}
     finally:
         cv2.destroyAllWindows()
+        cv2.waitKey(1)
 
 
 def qt_window(binding):
@@ -176,10 +178,15 @@ def configure_spyder():
 def spyder(folder):
     example = folder / 'science_example.py'
     example.write_text('a = 20\nb = 22\ntotal = a + b\nprint(total)\n', encoding='utf-8')
-    configure_spyder()
-    from spyder.app.start import main
+    previous_args = sys.argv
     sys.argv = ['spyder', '--new-instance', str(example)]
-    return main()
+    try:
+        configure_spyder()
+        from spyder.app.start import main
+
+        return main()
+    finally:
+        sys.argv = previous_args
 
 
 def browser_executable():
@@ -206,9 +213,19 @@ def browser_example(case, folder, executable):
         reporting = load_neighbor('science_reporting')
         (reporting.pdf_report if case == 'pdf' else reporting.html_report)(folder)
         path = folder / ('report.' + case)
-    return subprocess.call([executable, '--user-data-dir=' + str(folder / 'browser'), '--no-first-run',
-                            '--no-default-browser-check', '--disable-sync', '--disable-extensions',
-                            '--disable-background-networking', '--app=' + path.as_uri()])
+    command = [executable, '--user-data-dir=' + str(folder / 'browser'), '--no-first-run',
+               '--no-default-browser-check', '--disable-sync', '--disable-extensions',
+               '--disable-background-networking', '--disable-component-update', '--disable-background-mode',
+               '--app=' + path.as_uri()]
+    started = time.monotonic()
+    browser = subprocess.Popen(command)
+    if os.name == 'nt':
+        # The supervisor follows the visible window across launcher handoff.
+        return 0
+    code = browser.wait()
+    if time.monotonic() - started < 1:
+        raise RuntimeError(f'The private browser exited at startup (code {browser.returncode}).')
+    return code
 
 
 def worker(case, folder, browser):
@@ -272,6 +289,8 @@ def windows_job():
     api.CreateJobObjectW.restype = wintypes.HANDLE
     api.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
     api.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    api.QueryInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                              wintypes.DWORD, ctypes.c_void_p)
     api.CloseHandle.argtypes = (wintypes.HANDLE,)
     job = api.CreateJobObjectW(None, None)
     if not job:
@@ -286,24 +305,106 @@ def windows_job():
             if not api.AssignProcessToJobObject(job, int(child._handle)):
                 raise ctypes.WinError(ctypes.get_last_error())
 
-        yield attach
+        def process_ids():
+            capacity = 32
+            while True:
+                class ProcessList(ctypes.Structure):
+                    _fields_ = [('assigned', wintypes.DWORD), ('listed', wintypes.DWORD),
+                                ('ids', ctypes.c_size_t * capacity)]
+
+                processes = ProcessList()
+                if api.QueryInformationJobObject(job, 3, ctypes.byref(processes), ctypes.sizeof(processes), None):
+                    return set(processes.ids[:processes.listed])
+                error = ctypes.get_last_error()
+                if error != 234:  # ERROR_MORE_DATA: the members grew beyond the buffer.
+                    raise ctypes.WinError(error)
+                capacity = max(capacity * 2, processes.assigned)
+
+        yield attach, process_ids
     finally:
         api.CloseHandle(job)
 
 
+def browser_windows(process_ids):
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL('user32', use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    api.EnumWindows.argtypes = (callback, wintypes.LPARAM)
+    api.IsWindowVisible.argtypes = (wintypes.HWND,)
+    api.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    api.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    windows = []
+
+    @callback
+    def collect(window, data):
+        pid = wintypes.DWORD()
+        api.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        if pid.value in process_ids and api.IsWindowVisible(window):
+            window_class = ctypes.create_unicode_buffer(128)
+            api.GetClassNameW(window, window_class, len(window_class))
+            if window_class.value == 'Chrome_WidgetWin_1':
+                windows.append(window)
+        return True
+
+    if not api.EnumWindows(collect, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return windows
+
+
+def wait_for_browser(child, process_ids, timeout=240, startup_timeout=30):
+    deadline = time.monotonic() + timeout
+    startup_deadline = deadline
+    seen = False
+    closed_since = None
+    ready = False
+    while (now := time.monotonic()) < deadline:
+        code = child.poll()
+        if code not in (None, 0):
+            return code
+        if code == 0 and not ready:
+            ready = True
+            startup_deadline = min(deadline, now + startup_timeout)
+        if browser_windows(process_ids()):
+            seen = True
+            closed_since = None
+        elif seen:
+            if closed_since is None:
+                closed_since = now
+            elif now - closed_since >= .5 and code == 0:
+                return code
+        elif now >= startup_deadline:
+            raise RuntimeError('No visible window opened in the private browser session.')
+        time.sleep(.1)
+    raise subprocess.TimeoutExpired('private browser window', timeout)
+
+
 def run_worker(case, folder, browser):
-    command = [sys.executable, '-IB', str(Path(__file__).resolve()), '--worker', case]
-    if browser:
-        command.extend(('--browser', browser))
-    env = isolated_environment(folder)
     windows = os.name == 'nt'
-    with windows_job() if windows else contextlib.nullcontext() as attach:
-        child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL,
+    command = [sys.executable, '-IBS' if windows else '-IB', str(Path(__file__).resolve()),
+               '--worker', case, '--supervised']
+    if browser and case in BROWSER_CASES:
+        command.extend(('--browser', browser))
+    if windows:
+        command.append('--wait-for-parent')
+    env = isolated_environment(folder)
+    with windows_job() if windows else contextlib.nullcontext() as job:
+        child = subprocess.Popen(command, cwd=folder, env=env,
+                                 stdin=subprocess.PIPE if windows else subprocess.DEVNULL,
                                  start_new_session=not windows)
         try:
-            if attach:
-                attach(child)
+            if windows:
+                attach, process_ids = job
+                with child.stdin:
+                    attach(child)
+                    child.stdin.write(b'1')
+                if case in BROWSER_CASES:
+                    return wait_for_browser(child, process_ids)
             return child.wait(timeout=600 if case == 'spyder' else 240)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            error.worker_return_code = child.poll()
+            raise
         finally:
             if windows:
                 if child.poll() is None:
@@ -314,52 +415,133 @@ def run_worker(case, folder, browser):
             child.wait()
 
 
-def review(output):
-    results = {label: {'automatic': 'SKIP', 'visual': 'SKIP'} for items in CASES.values() for label in items}
-    workers = {}
-    if (sys.stdin.isatty() and sys.stdout.isatty()
-            and (os.name == 'nt' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))):
-        browser = browser_executable()
+def error_details(error):
+    return {'type': type(error).__name__, 'message': str(error)}
+
+
+def remove_workspace(folder):
+    delays = (.1, .2, .4, .8, 1.6, 3.2) if os.name == 'nt' else ()
+    for delay in (*delays, None):
         try:
-            with tempfile.TemporaryDirectory(prefix='science-graphical-') as name:
-                for case, items in CASES.items():
-                    for label, instruction in items.items():
-                        print(f'{label}. {instruction}', flush=True)
-                    if input('Press Enter to open the test or type s to skip. ').strip().lower() == 's':
-                        continue
-                    folder = Path(name) / case
-                    folder.mkdir()
-                    try:
-                        code = run_worker(case, folder, browser)
-                    except (OSError, subprocess.TimeoutExpired) as error:
-                        print(f'Graphical test failed ({type(error).__name__}).')
-                        code = 1
-                    worker_status = 'PASS' if code == 0 else 'SKIP' if code == 2 else 'FAIL'
-                    workers[case] = worker_status
-                    for label in items:
-                        automatic = 'NOT TESTED' if case == 'spyder' and code == 0 else worker_status
-                        results[label] = {'automatic': automatic, 'visual': 'SKIP'}
-                        if code == 0:
-                            while (answer := input(f'Did {label} pass? [y/n/s] ').strip().lower()) not in ('y', 'n', 's', ''):
-                                print('Enter y, n or s.')
-                            results[label]['visual'] = {'y': 'PASS', 'n': 'FAIL'}.get(answer, 'SKIP')
-        except (KeyboardInterrupt, EOFError):
-            print('\nGraphical validation stopped. Unconfirmed checks were skipped.')
-    else:
-        print('Graphical validation requires an interactive desktop terminal.')
-    statuses = {value for row in results.values() for value in row.values()}
-    status = 'FAIL' if 'FAIL' in statuses else 'MANUAL VERIFICATION REQUIRED' if 'SKIP' in statuses else 'PASS'
-    report = json.dumps({'status': status, 'worker_runs': workers, 'checks': results}, indent=2)
-    if output:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            if not folder.exists():
+                return
+            raise
+        except OSError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33, 145):
+                raise
+            time.sleep(delay)
+
+
+def write_report(output, report):
+    if output is None:
+        return
+    stage = None
+    try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=output.parent, delete=False) as stream:
             stage = Path(stream.name)
-            stream.write(report + '\n')
-        try:
-            stage.replace(output)
-        finally:
+            stream.write(json.dumps(report, indent=2) + '\n')
+        stage.replace(output)
+    finally:
+        if stage is not None:
             stage.unlink(missing_ok=True)
-    print(report)
-    return {'FAIL': 1, 'PASS': 0, 'MANUAL VERIFICATION REQUIRED': 2}[status]
+
+
+def review(output):
+    results = {label: {'automatic': 'SKIP', 'visual': 'SKIP'} for items in CASES.values() for label in items}
+    workers = {case: {'status': 'NOT TESTED', 'return_code': None, 'error': None} for case in CASES}
+    cleanup = {'status': 'NOT TESTED', 'remaining_directory': None, 'error': None}
+    report = {'status': 'MANUAL VERIFICATION REQUIRED', 'worker_runs': workers, 'checks': results,
+              'cleanup': cleanup, 'interrupted': False, 'error': None}
+
+    def save():
+        if (report['error'] or cleanup['status'] == 'FAIL'
+                or any(result['status'] == 'FAIL' for result in workers.values())
+                or any('FAIL' in row.values() for row in results.values())):
+            report['status'] = 'FAIL'
+        elif (cleanup['status'] == 'PASS' and not report['interrupted']
+              and all(row['visual'] == 'PASS' for row in results.values())):
+            report['status'] = 'PASS'
+        write_report(output, report)
+
+    root = None
+    active_worker = None
+    save()
+    try:
+        if (sys.stdin.isatty() and sys.stdout.isatty()
+                and (os.name == 'nt' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))):
+            root = Path(tempfile.mkdtemp(prefix='science-graphical-'))
+            browser = browser_executable()
+            for case, items in CASES.items():
+                for label, instruction in items.items():
+                    print(f'{label}. {instruction}', flush=True)
+                if input('Press Enter to open the test or type s to skip. ').strip().lower() == 's':
+                    workers[case]['status'] = 'SKIP'
+                    save()
+                    continue
+                active_worker = workers[case]
+                folder = root / case
+                code = None
+                details = None
+                try:
+                    folder.mkdir()
+                    code = run_worker(case, folder, browser)
+                    if code:
+                        diagnostic = folder / 'worker-error.json'
+                        details = (json.loads(diagnostic.read_text(encoding='utf-8')) if diagnostic.exists()
+                                   else {'type': 'WorkerExit', 'message': f'Worker exited with code {code}.'})
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                    code = getattr(error, 'worker_return_code', code)
+                    details = error_details(error)
+                    status = 'FAIL'
+                else:
+                    status = {0: 'PASS', 2: 'SKIP'}.get(code, 'FAIL')
+                active_worker.update(status=status, return_code=code, error=details)
+                active_worker = None
+                for label in items:
+                    results[label]['automatic'] = 'NOT TESTED' if case == 'spyder' and status == 'PASS' else status
+                save()
+                if status != 'PASS':
+                    if details:
+                        print(f'{case} {status} ({details["type"]}): {details["message"]}', flush=True)
+                    continue
+                for label in items:
+                    prompt = f'Did {label} pass? [y/n/s, Enter leaves unconfirmed] '
+                    while (answer := input(prompt).strip().lower()) not in ('y', 'n', 's', ''):
+                        print('Enter y for pass, n for fail, or s to skip.')
+                    results[label]['visual'] = {'y': 'PASS', 'n': 'FAIL'}.get(answer, 'SKIP')
+                    save()
+        else:
+            print('Graphical validation requires an interactive desktop terminal.')
+    except (KeyboardInterrupt, EOFError) as error:
+        report['interrupted'] = True
+        if active_worker is not None:
+            active_worker.update(status='SKIP', error=error_details(error))
+        print('\nGraphical validation stopped. Unconfirmed checks were skipped.')
+    except OSError as error:
+        report['error'] = error_details(error)
+    finally:
+        if root is not None:
+            try:
+                remove_workspace(root)
+            except (OSError, KeyboardInterrupt) as error:
+                cleanup.update(status='FAIL', remaining_directory=str(root), error=error_details(error))
+                print(f'Graphical validation could not remove its temporary directory: {root}', flush=True)
+            else:
+                cleanup['status'] = 'PASS'
+        save()
+    print(f'\nGraphical validation: {report["status"]}')
+    print(f'{"Check":<27} {"Automatic":<12} Visual')
+    for label, row in results.items():
+        print(f'{label:<27} {row["automatic"]:<12} {row["visual"]}')
+    print(f'Workspace cleanup: {cleanup["status"]}')
+    if report['error']:
+        print(f'{report["error"]["type"]}: {report["error"]["message"]}')
+    if output:
+        print(f'Report: {output}')
+    return {'FAIL': 1, 'PASS': 0, 'MANUAL VERIFICATION REQUIRED': 2}[report['status']]
 
 
 def main():
@@ -368,13 +550,25 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--worker', choices=CASES, help=argparse.SUPPRESS)
     parser.add_argument('--browser', help=argparse.SUPPRESS)
+    parser.add_argument('--supervised', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--wait-for-parent', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
+        if args.wait_for_parent:
+            if sys.stdin.buffer.read(1) != b'1':
+                return 1
+            import site
+
+            site.main()
         try:
             return worker(args.worker, Path.cwd(), args.browser)
-        except Unavailable as error:
-            print(error)
-            return 2
+        except Exception as error:
+            if args.supervised:
+                Path('worker-error.json').write_text(json.dumps(error_details(error)), encoding='utf-8')
+            if isinstance(error, Unavailable):
+                print(error)
+                return 2
+            raise
     if args.prefix is None or Path(sys.prefix).resolve() != args.prefix.resolve():
         parser.error('Run graphical validation with the selected Science interpreter.')
     return review(args.output)

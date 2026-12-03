@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.4 RC3 development candidate
+
+- Start Spyder from **G — Graphical validation** with Spyder's own arguments and an isolated profile.
+- Track Windows browser windows through launcher exit and clean up their private profiles with bounded retries for transient file locks.
+- Save worker outcomes, explicit visual confirmations and cleanup status atomically throughout **G**. Let Enter leave a result unconfirmed.
+- Finish processing OpenCV HighGUI close events before leaving the worker. See the [RC3 test evidence and remaining acceptance](docs/testing.md#094-rc3-verification).
+
 ## 0.9.4 RC2 development candidate
 
 - Fix Windows PowerShell profile scope during install and Update. Recovery can finish a verified package transaction without a reinstall and Diagnostics identifies the failing stage and source line.
