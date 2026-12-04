@@ -712,6 +712,106 @@ def run_runtime(root, mm):
     return report
 
 
+def validation_command(mm, root, prefix, script, *arguments):
+    # Micromamba run already inherits all three streams. An unknown option
+    # before the executable becomes the first argument of its Bash exec.
+    return [mm, '--no-rc', 'run', '-r', root, '-p', prefix,
+            prefix / 'bin/python', '-IBu', script, *arguments]
+
+
+def validation_report(path, code, accepted):
+    """Match the native exit status to a result written by this probe."""
+    try:
+        report = m.record_check.read_object(path)
+    except FileNotFoundError:
+        report = {'launch_error': 'The probe produced no report.'}
+    except (OSError, ValueError):
+        report = {'report_error': 'The probe report is unreadable.'}
+    status = report.get('status')
+    if status != accepted.get(code) or not status:
+        report.setdefault('report_error', 'The probe did not provide a matching completed result.')
+        status = 'FAIL'
+    report.update(status=status, exit_code=code)
+    return status, report
+
+
+def graphical_validation(root, mm, output=None):
+    prefix = root / 'envs/science'
+    output = output or root / 'science-graphical-validation.json'
+    m.safety.plain_path(output, missing=True)
+    m.write_json(output, {'status': 'RUNNING'})
+    report = {}
+    code = None
+    status = 'FAIL'
+    work = None
+    print('Graphical validation starting. Each visual check requires your confirmation.', flush=True)
+    try:
+        if not (mm and prefix.is_dir()):
+            raise m.InstallError('Select an installed Science environment with its verified Micromamba executable.')
+        m.guard_science(root)
+        python = prefix / 'bin/python'
+        if not python.is_file() or not python.resolve().is_relative_to(prefix):
+            raise m.InstallError('The selected Science Python is unavailable.')
+        script = m.science_config.shared(BUNDLE) / 'science_graphical.py'
+        work = Path(tempfile.mkdtemp(prefix='science-graphical-launch-'))
+        run_output = work / 'report.json'
+        env = m.isolated_env(root, mm)
+        interactive_desktop = (sys.stdin.isatty() and sys.stdout.isatty()
+                               and (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')))
+        env.update(TMPDIR=str(work), TMP=str(work), TEMP=str(work))
+        started = time.monotonic()
+        next_progress = started + 30
+
+        def pulse():
+            nonlocal next_progress
+            now = time.monotonic()
+            if now >= next_progress:
+                print(f'  Graphical review active | elapsed {now - started:.0f} s', flush=True)
+                next_progress = now + 30
+
+        command = validation_command(mm, root, prefix, script, '--prefix', prefix, '--output', run_output)
+        code = m.validation.run_probe(command, env=env, pulse=pulse, interactive=True)
+        status, report = validation_report(run_output, code, {
+            0: 'PASS', 1: 'FAIL', 2: 'MANUAL VERIFICATION REQUIRED'})
+        cleanup = report.get('cleanup')
+        checks = report.get('checks')
+        workers = report.get('worker_runs')
+        cases = m.validation.graphical.CASES
+        if status != 'FAIL' and (
+                not isinstance(checks, dict) or set(checks) != {label for case in cases.values() for label in case}
+                or not isinstance(workers, dict) or workers.keys() != cases.keys()
+                or not isinstance(cleanup, dict) or (interactive_desktop and cleanup.get('status') != 'PASS')
+                or (status == 'PASS' and (cleanup.get('status') != 'PASS'
+                                         or any(not isinstance(row, dict) or row.get('visual') != 'PASS'
+                                                for row in checks.values())))):
+            status = 'FAIL'
+            report['report_error'] = 'The graphical worker did not report all checks and completed cleanup.'
+        if report.get('interrupted') and status != 'FAIL':
+            status = 'INTERRUPTED'
+    except KeyboardInterrupt:
+        status = 'INTERRUPTED'
+        if work is not None:
+            with contextlib.suppress(OSError, ValueError):
+                report = m.record_check.read_object(run_output)
+        report['interrupted'] = True
+    except (OSError, ValueError, m.InstallError, subprocess.SubprocessError) as error:
+        report = {'launch_error': str(error), 'error_type': type(error).__name__}
+    finally:
+        if work is not None:
+            try:
+                shutil.rmtree(work)
+            except OSError:
+                status = 'FAIL'
+                report.update(report_error='Could not remove the graphical launcher workspace.',
+                              remaining_workspace=str(work))
+    report.update(status=status, exit_code=code)
+    m.write_json(output, report)
+    if error := report.get('launch_error') or report.get('report_error'):
+        print(f'Graphical validation startup or report failed (exit code {code}): {error}', flush=True)
+    print(f'Graphical validation result: {status} | Report: {output}', flush=True)
+    return {'PASS': 0, 'FAIL': 1}.get(status, 2)
+
+
 def validate_science(root, mm, config, output, started):
     shared = m.science_config.shared(BUNDLE)
     validation = m.validation
@@ -728,8 +828,15 @@ def validate_science(root, mm, config, output, started):
     lock = contextlib.ExitStack()
     next_pulse = 0
     phase_started = started
-    runtime_output = root / 'science-runtime.json'
-    desktop_output = root / 'science-spyder-desktop.json'
+    probe_reports = {
+        names[3]: ('runtime', 'runtime.json', root / 'science-runtime.json'),
+        names[4]: ('spyder_desktop', 'spyder-desktop.json', root / 'science-spyder-desktop.json'),
+    }
+
+    def save_probe(stage, result):
+        key, _, sidecar = probe_reports[stage]
+        report[key] = result
+        m.write_json(sidecar, result)
 
     def save():
         report['validation']['elapsed_seconds'] = round(time.monotonic() - started, 3)
@@ -758,8 +865,7 @@ def validate_science(root, mm, config, output, started):
         print(f'  {label}{detail} | elapsed {now - started:.1f} s', flush=True)
 
     def probe(script, arguments, timeout):
-        command = [mm, '--no-rc', 'run', '--no-capture-output', '-r', root, '-p', prefix,
-                   python, '-IB', script, *arguments]
+        command = validation_command(mm, root, prefix, script, *arguments)
         return validation.run_probe(command, env=env, pulse=lambda: pulse(phase), timeout=timeout)
 
     try:
@@ -795,24 +901,56 @@ def validate_science(root, mm, config, output, started):
         env = m.isolated_env(root, mm)
         env.update(TMPDIR=str(workspace), TMP=str(workspace), TEMP=str(workspace),
                    MPLCONFIGDIR=str(workspace / 'mpl'), PYTHONUNBUFFERED='1')
-        m.write_json(runtime_output, {'status': 'NOT TESTED', 'checks': {}})
+        runtime_output = workspace / 'runtime.json'
+        desktop_output = workspace / 'spyder-desktop.json'
         code = probe(BUNDLE / 'science-runtime-check.py', ['--prefix', prefix, '--output', runtime_output,
                                                           '--kernel', '--progress'], 1800)
-        report['runtime'] = m.record_check.read_object(runtime_output)
-        phase_status(names[3], 'PASS' if code == 0 and report['runtime']['status'] == 'PASS' else 'FAIL')
+        status, runtime = validation_report(runtime_output, code, {0: 'PASS', 1: 'FAIL'})
+        required = ('identity', 'packages', 'reporting', 'video_capabilities', 'videos', 'opencl', 'kernel')
+        checks = runtime.get('checks')
+        if status == 'PASS' and (not isinstance(checks, dict) or any(
+                not isinstance(checks.get(name), dict) or
+                checks[name].get('status') not in (('PASS', 'SKIP') if name == 'reporting' else ('PASS',))
+                for name in required)):
+            status = 'FAIL'
+            runtime.update(status=status, report_error='The runtime probe omitted required results.')
+        if error := runtime.get('launch_error') or runtime.get('report_error'):
+            print(f'Runtime validation probe (exit code {code}): {error}', flush=True)
+        save_probe(names[3], runtime)
+        phase_status(names[3], status)
         phase_status(names[4], 'RUNNING')
-        m.write_json(desktop_output, {'status': 'NOT TESTED', 'checks': {}})
         code = probe(shared / 'science_spyder_desktop.py', ['--output', desktop_output], 210)
-        report['spyder_desktop'] = m.record_check.read_object(desktop_output)
-        phase_status(names[4], {0: 'PASS', 2: 'SKIP'}.get(code, 'FAIL'))
-    except KeyboardInterrupt:
-        report['validation']['interrupted_phase'] = phase
-        if phase in (names[3], names[4]):
+        status, desktop = validation_report(desktop_output, code, {0: 'PASS', 1: 'FAIL', 2: 'SKIP', 130: 'INTERRUPTED'})
+        checks = desktop.get('checks')
+        if ((status == 'PASS' and (not isinstance(checks, dict) or len(checks) != 7
+                                   or any(value != 'PASS' for value in checks.values()) or desktop.get('cleanup') != 'PASS'))
+                or (status == 'SKIP' and (desktop.get('reason') != 'No graphical desktop session'
+                                          or desktop.get('checks') or desktop.get('cleanup') != 'NOT TESTED'))):
+            status = 'FAIL'
+            desktop.update(status=status, report_error='The desktop probe did not confirm completion or a headless skip.')
+        if error := desktop.get('launch_error') or desktop.get('report_error'):
+            print(f'Spyder desktop probe (exit code {code}): {error}', flush=True)
+        save_probe(names[4], desktop)
+        if status == 'INTERRUPTED':
+            raise KeyboardInterrupt
+        phase_status(names[4], status)
+    except (KeyboardInterrupt, subprocess.TimeoutExpired) as error:
+        if workspace is not None and phase in probe_reports:
+            key, filename, _ = probe_reports[phase]
+            result = report.get(key, {})
             with contextlib.suppress(ValueError, OSError):
-                key, path = ('runtime', runtime_output) if phase == names[3] else ('spyder_desktop', desktop_output)
-                report[key] = m.record_check.read_object(path)
-        if stages[phase]['status'] != 'INTERRUPTED':
+                result = m.record_check.read_object(workspace / filename)
+            result['status'] = 'INTERRUPTED' if isinstance(error, KeyboardInterrupt) else 'FAIL'
+            if isinstance(error, subprocess.TimeoutExpired):
+                result['failure'] = 'TIMEOUT'
+            save_probe(phase, result)
+        if isinstance(error, KeyboardInterrupt):
+            report['validation']['interrupted_phase'] = phase
             phase_status(phase, 'INTERRUPTED')
+        else:
+            stages[phase]['failure'] = 'TIMEOUT'
+            print(f'{phase} timed out.', flush=True)
+            phase_status(phase, 'FAIL')
     except (OSError, ValueError, m.InstallError, subprocess.SubprocessError) as error:
         report['validation']['error_type'] = type(error).__name__
         print(f'Validation failed: {error}', flush=True)
@@ -1144,19 +1282,7 @@ def main():
         diagnostics(root, mm, output, home, deep=args.deep, probe_opencl=True)
         print('Diagnostic collection: SUCCESS. Runtime findings are reported independently.\nReport: ' + str(output)); return 0
     if args.action == 'graphical':
-        prefix = root / 'envs/science'
-        if not (mm and prefix.is_dir()):
-            raise m.InstallError('Select an installed Science environment with its verified Micromamba executable.')
-        m.guard_science(root)
-        python = prefix / 'bin/python'
-        if not python.resolve().is_relative_to(prefix) or not python.is_file():
-            raise m.InstallError('The selected Science Python is unavailable.')
-        script = m.science_config.shared(BUNDLE) / 'science_graphical.py'
-        output = root / 'science-graphical-validation.json'
-        m.safety.plain_path(output, missing=True)
-        return subprocess.call([mm, '--no-rc', 'run', '--no-capture-output', '-r', root, '-p', prefix,
-                                python, '-IB', script, '--prefix', prefix, '--output', output],
-                               env=m.isolated_env(root, mm))
+        return graphical_validation(root, mm, args.output)
     if args.action == 'validate':
         logdir = home / '.local/state/scientific-python/logs'
         m.safety.plain_path(logdir, missing=True)

@@ -1,5 +1,34 @@
 # Testing and acceptance
 
+## 0.9.4 RC6 verification
+
+RC6 starts from `2083b9713e999144bf7fcfffc1032cdfd2f4c3e9` and fixes Linux Validation startup. Iridium's RC5 **V** checked 597 of 597 packages and 98,354 SHA-256 digests in 10.3 seconds, with 25,479 unverified entries and zero differences. The runtime and desktop launch then hit Bash's `exec: --: invalid option`. Runtime failed, the desktop failure was reported as a skip, and the overall run failed after about 14.5 seconds. **G** returned to the menu with the same wrapper error.
+
+On native Ubuntu 26.04.1, Micromamba 2.10.0 debug output showed that the unsupported `--no-capture-output` token and everything after it became the executable argument list. The generated Bash wrapper attempted `exec --no-capture-output ...` and exited with code 2 before Python ran. Micromamba's supported `run` syntax inherits stdin, stdout and stderr by default. Both Linux validation routes now use that syntax and the selected prefix's isolated, unbuffered Python. The earlier WSL checks exercised the graphical supervisor and distribution entry points without running this native V/G command boundary. The new Linux tests run real Micromamba and verify activated paths, early output, input forwarding, wrapper failure, headless skip, report freshness and SIGINT cleanup. [Micromamba 2.10.0 argument handling](https://github.com/mamba-org/mamba/blob/2.10.0/micromamba/src/run.cpp) · [Native stream handling](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/run.cpp)
+
+### Linux development evidence
+
+- **PASS — Native Ubuntu 26.04.1 desktop Validation.** Niobium's existing Science prefix was mounted read-only. The test used an isolated home, report directory and installer lock. The 639-package inventory verified 104,089 SHA-256 digests, with 25,731 unverified entries and zero differences. Payload verification took 24.2 seconds. The selected Python 3.14 GIL, FFmpeg and FFprobe, OpenCV Qt6, scientific runtime and kernel restart passed. PyTorch 2.13.0 with CUDA 12.9 passed synchronized GPU execution on the RTX 5060 Ti. The NVCC native kernel verified 16 values. Spyder 6.1.8 passed all seven desktop checks, including IPython, Debugger, QtWebEngine Help and graceful close. Cleanup and the report passed. Total 43.3 seconds. Hashes of the original package records and history matched before and after the run.
+- **PASS — Native Ubuntu graphical launch and cancellation.** Both menu routes returned to the main menu. The **V** menu run passed in 27.0 seconds on warmed files, with 7.6 seconds in payload verification. The **G** prompt accepted Enter and opened the synthetic Matplotlib QtAgg window in the active Wayland session. Interrupting the validation supervisor closed the worker and saved an **INTERRUPTED** report with cleanup **PASS**. No visual result was approved.
+- **PASS — Native launcher regressions.** Run `python3 -B -m unittest discover -s tests -p test_linux_validation.py -v` with Micromamba 2.10.0 on PATH. The cases cover genuine wrapper exit 2, the installed prefix's activation scripts, unbuffered output, input, Ctrl+C and current-run reports.
+- **PASS — Portable regression suite.** 167 of 172 tests passed. Five tests were skipped for unavailable PowerShell, opt-in native Qt/Fontconfig, Windows Job Objects, NTFS and native Windows Chromium.
+- **MANUAL VERIFICATION REQUIRED — Visual G approval and release acceptance.** Record the user-confirmed checks on their regular desktop, including Iridium, alongside the remaining native Ubuntu 24.04 cases. The native Niobium test used a private Fontconfig cache. PTX JIT was outside the Linux development run.
+
+### Physical Windows RC5 acceptance on 2026-12-03
+
+| Check | HP Z | HP Pro Mini |
+|---|---:|---:|
+| PyTorch profile | CUDA | CPU |
+| Packages | 537 | 505 |
+| SHA-256 digests / unverified / differences | 92,421 / 22,907 / 0 | 91,483 / 23,113 / 0 |
+| Scientific runtime and PyTorch | PASS | PASS |
+| Automatic MSVC initialization, NVCC and PTX JIT | PASS | Not applicable |
+| Spyder desktop groups | 7/7 PASS | 7/7 PASS |
+| Workspace cleanup, diagnostic report and overall V | PASS | PASS |
+| Total time | 114 s | 500 s |
+
+Earlier scans had warmed the HP Z filesystem cache. On the HP Pro Mini, ordinary Spyder, OpenCV 5.1.0 and NumPy in IPython, rendered Help and Diagnostics passed. The installer safely blocked Update while a Science process was active. A no-change Update took 22.1 seconds and skipped package reinstallation and finalization. RC3 previously passed all 12 Windows **G** visual checks. RC6 changes the Linux launcher and POSIX probe handling. The Windows launcher and package policy use their RC5 paths. A fresh Windows native run remains **NOT TESTED** for RC6.
+
 ## 0.9.4 RC5 verification
 
 RC5 starts from `25426d2ffee60b0f6b8fbfeee262561886a44ef0`. It addresses Windows CUDA host compiler detection, initialization and reporting in **V — Validation**. The RC4 package solver, package selections, native approval, payload checks and graphical regression paths also apply to RC5.

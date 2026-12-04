@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4 RC6 development candidate
+
+- Launch Linux Validation and Graphical validation with the supported Micromamba 2.10.0 command and inherited streams.
+- Check current-run reports against native exit codes. Record startup failures, unfinished reports and real headless skips as distinct outcomes.
+- Preserve progress, interactive input, cancellation and scoped cleanup. Record native Ubuntu verification and the user's physical Windows RC5 outcomes. [RC6 evidence](docs/testing.md#094-rc6-verification)
+
 ## 0.9.4 RC5 development candidate
 
 - Discover a compatible Windows MSVC x64 toolset and SDK for **V — Validation**. Initialize the compiler environment only for CUDA development subprocesses. Run the Science prefix's NVCC for both native GPU code and PTX JIT.

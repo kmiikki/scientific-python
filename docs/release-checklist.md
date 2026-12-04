@@ -4,9 +4,9 @@ GitHub's `main` tracks development. Work from the canonical checkout and its rev
 
 ## Continue development
 
-The current candidate is 0.9.4 RC5. On Niobium, run `git pull --ff-only` on `main` and record `git log -1 --oneline` with the next test. RC5 starts from `25426d2ffee60b0f6b8fbfeee262561886a44ef0`. The checkout contains the candidate source, regression commands and sanitized evidence. [RC5 test outcomes and open checks](testing.md#094-rc5-verification)
+The current candidate is 0.9.4 RC6, based on `2083b9713e999144bf7fcfffc1032cdfd2f4c3e9`. On Niobium, run `git pull --ff-only origin main` and record `git log -1 --oneline` before testing. [RC6 evidence and remaining checks](testing.md#094-rc6-verification)
 
-Rebuild the three archives below and continue with native Ubuntu 24.04/26.04 installation and Update. Check the ownership receipt, Spyder's shortcut warning, GNOME/XDG launchers, **V**, **G** and Remove, plus relevant CUDA and Fontconfig cases. On Windows, confirm RC5 in the user's normal session and test a standalone Build Tools or no-toolchain installation when available. Review a new native CUDA plan only when an install or update is intended. Add sanitized outcomes to the existing testing document. Keep private logs, environments, caches and credentials out of the checkout. Wait for practical acceptance before tagging or creating a GitHub Release.
+Run **V** and the user-confirmed **G** cases from the extracted Linux bundle in the target desktop session. Retain the RC5 Windows CPU and CUDA evidence and continue the outstanding native Ubuntu cases. Keep raw logs, user data and credentials outside public source. Tagging and a GitHub Release follow practical acceptance.
 
 ## Development checks
 
@@ -22,7 +22,7 @@ Run from the updated Git checkout with Python 3, Bash, Git, Tar and GNU `sha256s
 
 ```bash
 mkdir -p reports
-output=$(mktemp -d "$PWD/reports/0.9.4-rc5.XXXXXX")
+output=$(mktemp -d "$PWD/reports/0.9.4-rc6.XXXXXX")
 (
   set -e -o pipefail
   source_root=$(mktemp -d)
@@ -31,16 +31,16 @@ output=$(mktemp -d "$PWD/reports/0.9.4-rc5.XXXXXX")
   cd "$source_root"
   python3 -B tools/audit_release.py
   python3 -B tools/build_distributions.py "$output"
-  python3 -B tools/build_distributions.py "$output" --candidate rc5
+  python3 -B tools/build_distributions.py "$output" --candidate rc6
 )
 ```
 
-The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`, including the automated Spyder desktop driver and Windows CUDA validation helper. The complete `scientific-python-0.9.4-rc5.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
+The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`, including the automated Spyder desktop driver and Windows CUDA validation helper. The complete `scientific-python-0.9.4-rc6.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
 
 ```bash
 (
   cd "$output" || exit 1
-  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc5.zip; do
+  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc6.zip; do
     python3 -B -m zipfile -t "$archive" || exit 1
     sha256sum -c "$archive.sha256" || exit 1
   done

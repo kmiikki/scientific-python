@@ -37,12 +37,12 @@ def waiting(label):
         reporter.join()
 
 
-def run_probe(command, *, cwd=None, env=None, pulse=lambda: None, timeout=None):
+def run_probe(command, *, cwd=None, env=None, pulse=lambda: None, timeout=None, interactive=False):
     """Stream native output and stop only processes created for this probe."""
     windows = os.name == 'nt'
     with graphical.windows_job() if windows else contextlib.nullcontext() as job:
-        child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=not windows,
-                                 stdin=subprocess.PIPE if windows else subprocess.DEVNULL)
+        stdin = subprocess.PIPE if windows else (None if interactive else subprocess.DEVNULL)
+        child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=not windows, stdin=stdin)
         try:
             if windows:
                 with child.stdin:
@@ -56,6 +56,15 @@ def run_probe(command, *, cwd=None, env=None, pulse=lambda: None, timeout=None):
                 except subprocess.TimeoutExpired:
                     if timeout is not None and time.monotonic() - started >= timeout:
                         raise subprocess.TimeoutExpired(command[0], timeout)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            if not windows:
+                # The activated Python catches SIGINT and can close its own
+                # worker sessions and checkpoint its report before reaping.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGINT)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(10)
+            raise
         finally:
             if windows:
                 if child.poll() is None:
