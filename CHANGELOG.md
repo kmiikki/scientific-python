@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4 RC7 development candidate
+
+- Migrate attributable Ubuntu installer locks from 0664 to 0600 under the exclusive lock. Preserve the inode and inherited lock.
+- Show actionable local preflight reports for blocking files and directories on Ubuntu and Windows. Keep identifying details out of shareable Diagnostics.
+- Use menu C and one editable `packages.txt` for ordinary requests. Preserve saved channels and constraints during migration and keep explicit package removal in the native manager.
+- Accept stable post releases within the compatibility policy. Let the solver select compatible GCC and sysroot versions for Linux CUDA 12.9.
+- Audit the README, testing and handoff candidate references. [RC7 evidence](docs/testing.md#094-rc7-verification)
+
 ## 0.9.4 RC6 development candidate
 
 - Launch Linux Validation and Graphical validation with the supported Micromamba 2.10.0 command and inherited streams.

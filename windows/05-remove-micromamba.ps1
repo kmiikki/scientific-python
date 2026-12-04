@@ -5,7 +5,7 @@ Assert-ScienceBundle $PSScriptRoot
 $ErrorActionPreference='Stop'
 
 . (Join-Path $PSScriptRoot 'science-common.ps1')
-. (Join-Path $PSScriptRoot 'science-release.ps1')
+. (Join-Path $PSScriptRoot 'science-release.ps1') -PolicyOnly
 . (Join-Path $PSScriptRoot 'science-update.ps1')
 . (Join-Path $PSScriptRoot 'science-root-removal.ps1')
 
@@ -44,4 +44,9 @@ try{
     }
     $report|ConvertTo-Json -Depth 8
     if($report.Status -ne 'SUCCESS'){exit 2}
-}catch{Write-Host ('Total Remove stopped: '+$_.Exception.Message) -ForegroundColor Yellow;exit 2}
+}catch{
+    if(-not (Write-SciencePreflightFailure $_.Exception 'TOTAL REMOVE')){
+        Write-Host ('Total Remove stopped: '+$_.Exception.Message) -ForegroundColor Yellow
+    }
+    exit 2
+}

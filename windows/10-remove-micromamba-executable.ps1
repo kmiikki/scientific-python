@@ -5,7 +5,7 @@ Assert-ScienceBundle $PSScriptRoot
 $ErrorActionPreference='Stop'
 
 . (Join-Path $PSScriptRoot 'science-common.ps1')
-. (Join-Path $PSScriptRoot 'science-release.ps1')
+. (Join-Path $PSScriptRoot 'science-release.ps1') -PolicyOnly
 . (Join-Path $PSScriptRoot 'science-update.ps1')
 . (Join-Path $PSScriptRoot 'science-root-removal.ps1')
 
@@ -57,7 +57,7 @@ try {
 
     $lockPath=Join-Path $layout.Root '.science-update.lock'
     Assert-ScienceTransactionPath $lockPath
-    $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lock=(Open-ScienceInstallerLock $lockPath)
     try {
         if((Get-ScienceOwnedMicromambaSignature $layout $expected) -cne $signature){
             throw 'The Micromamba executable changed during confirmation.'
@@ -68,6 +68,7 @@ try {
     Write-Host 'The Micromamba executable was removed.'
     exit 0
 } catch {
+    if(Write-SciencePreflightFailure $_.Exception 'REMOVE'){exit 1}
     Write-Host ('Micromamba executable removal stopped: '+$_.Exception.Message) -ForegroundColor Yellow
     exit 2
 }

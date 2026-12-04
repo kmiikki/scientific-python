@@ -107,7 +107,9 @@ try {
         }
     }
     $ownership = (Get-SafetyFunctions @('Get-SciencePreparedInstallationState', 'Assert-ScienceOwnedPrefix',
-        'Assert-ScienceTransactionPath','Set-ScienceAtomicBytes')) -join "`n"
+        'Assert-ScienceTransactionPath','Set-ScienceAtomicBytes','Open-ScienceInstallerLock',
+        'New-ScienceBlockingIssue','Throw-SciencePreflight','Write-SciencePreflightFailure',
+        'Write-ScienceTransactionJson')) -join "`n"
     $shortcutTest = (Get-SafetyFunctions @('Test-ScientificPythonSpyderShortcut','Get-ScientificPythonSpyderShortcutArguments')) -join "`n"
     $integritySource = (Join-Path $source 'science-integrity.ps1').Replace("'", "''")
     $passed = 0
@@ -178,7 +180,9 @@ try {
         $failure = $null
         try {
             $output = @(& $entry -Apply:($name -ne 'check-only') 6>&1)
-            Check ($LASTEXITCODE -eq 0) "Repair returned unexpected exit code $LASTEXITCODE."
+            if($LASTEXITCODE -ne 0){
+                throw ('Repair exited with code '+$LASTEXITCODE+"`n"+($output | Out-String))
+            }
             if ($name -eq 'repeat') { $output += @(& $entry -Apply 6>&1) }
         } catch { $failure = $_.Exception.Message }
         finally { if ($held) { $held.Dispose() } }

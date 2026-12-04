@@ -2,7 +2,9 @@
 
 Scientific Python Environment is a menu-driven frontend for Micromamba on Ubuntu and Windows. It sets up a user-owned scientific Python workspace with Spyder, IPython, JupyterLab, numerical libraries, image and video tools, and optional PyTorch. Micromamba resolves, displays, downloads and applies package changes using its normal cache. For a CUDA profile that needs CEP 46 support, a verified, isolated Conda tool can perform the same operation.
 
-**0.9.4 RC5 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. **G — Graphical validation** records your visible checks. [Current results](docs/testing.md#094-rc5-verification)
+**The installer serves the user, not the other way around.** You own your environment and control its ordinary package requests. Scientific Python handles its installer metadata and leaves package decisions to the native manager.
+
+**0.9.4 RC7 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. **G — Graphical validation** records your visible checks. [Current results](docs/testing.md#094-rc7-verification)
 
 [Ubuntu installation](docs/ubuntu-installation.md) · [Windows installation](docs/windows-installation.md) · [Package configuration and manual management](docs/configuration.md) · [Diagnostics and recovery](docs/package-recovery.md) · [Architecture](docs/architecture.md)
 
@@ -43,9 +45,18 @@ The [shared default configuration](shared/science-release.default.json) contains
 
 ## Customize and maintain Science
 
-Menu **Package configuration location** shows the active per-user `science-release.json`. Edit the package list to add a request or apply a version or build constraint. The installer can offer release-default changes separately and preserves your choices unless you approve a configuration change.
+Choose **C — Configure scientific packages** to see the absolute path and open `packages.txt` in your text editor. You can also edit it outside the installer.
 
-You can also use Micromamba directly to add or remove packages, or use the selected Science interpreter with pip for packages unavailable through your Conda channels. Close Science kernels before changing packages. Install/update keeps independent user-installed packages unless the native solver proposes a dependency change you approve. Deleting a request only changes future Install/update requests. To uninstall an installed optional package, select its removal where offered or use [the explicit native removal procedure](docs/configuration.md#manual-package-management).
+| Platform | Editable file |
+|---|---|
+| Ubuntu | `$XDG_CONFIG_HOME/scientific-python/packages.txt`, usually `~/.config/scientific-python/packages.txt` |
+| Windows | `%LOCALAPPDATA%\ScientificPython\packages.txt` |
+
+1. To request a package, add one Conda request per line, such as `pandas>=2.2,<4`. Blank lines and lines beginning with `#` are ignored. Save and choose **1 — Install/update**.
+2. To stop requesting a package, delete its line. This preserves the installed package and any dependents. Use **C → Restore default package list** if you want the ordinary release defaults back.
+3. To uninstall an installed package, use `micromamba remove -r "<selected-micromamba-root>" -n science pandas` and review Micromamba's removal plan. Close Science kernels before applying package changes.
+
+The installer handles Python and its ABI, Spyder and its kernel, OpenCV Qt6, FFmpeg GPL, the CPU Arrow selector, PyTorch and its CUDA toolchain separately. Use **O** for optional PyTorch. Update migrates saved ordinary requests automatically and preserves custom additions, omissions, channels and constraints. For ordinary package changes, edit `packages.txt`. Independent Micromamba and pip additions remain supported. [Configuration and package management](docs/configuration.md)
 
 Run **Diagnostics** after a failed or interrupted installation. **Remove Science environment** targets the selected prefix and its managed launchers, including a recognized interrupted fresh installation. Other environments can share the same executable and root. **Total Remove** is a separate, explicitly confirmed whole-directory operation. See the [recovery guide](docs/package-recovery.md) and [known limitations](docs/known-limitations.md).
 

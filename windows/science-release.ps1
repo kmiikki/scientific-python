@@ -1,8 +1,11 @@
-﻿# Trust metadata is immutable; the per-user ScientificPackages array is authoritative.
+﻿# Immutable trust metadata and effective requests from the per-user settings.
+param([switch]$PolicyOnly)
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
 Assert-ScienceBundle $PSScriptRoot
 . (Join-Path $PSScriptRoot 'science-config.ps1')
-$script:ScienceRelease=Get-ScienceEffectiveRelease
+$script:ScienceRelease=if($PolicyOnly){
+    Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
+}else{Get-ScienceEffectiveRelease}
 function Get-SciencePackageSpecs { return @($script:ScienceRelease.ScientificPackages) }
 function Get-ScienceFileSha256 {
     param([Parameter(Mandatory=$true)][string]$Path)

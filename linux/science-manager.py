@@ -71,6 +71,10 @@ class OperationBlocked(InstallError):
     pass
 
 
+class ActiveInstallerLock(OperationBlocked, safety.PreflightBlocked):
+    pass
+
+
 class OperationDeclined(InstallError):
     pass
 
@@ -171,6 +175,12 @@ def history_specs(prefix):
     return requested if seen else None
 
 
+def package_version(text):
+    # Stable conda-forge post releases retain the base compatibility series.
+    # Micromamba still interprets the full version in the user's MatchSpec.
+    return version(re.sub(r'\.post\d+$', '', text))
+
+
 def check_plan(plan, before, config):
     if not plan.get('success'):
         raise InstallError('No compatible package solution.')
@@ -182,14 +192,14 @@ def check_plan(plan, before, config):
     missing = {spec_name(spec) for spec in specs(config)} - after.keys()
     if missing:
         raise InstallError('Requested packages missing: ' + ', '.join(sorted(missing)))
-    for name, key, major, variant in [('opencv', 'OpenCV', 5, 'qt6'), ('ffmpeg', 'FFmpeg', 9, 'gpl')]:
+    for name, key, variant in [('opencv', 'OpenCV', 'qt6'), ('ffmpeg', 'FFmpeg', 'gpl')]:
         record = after[name]
-        if (version(record['version'])[0] != major or version(record['version']) < version(config[key])
+        if (not version(config[key]) <= package_version(record['version']) < version(config[key+'MaxExclusive'])
                 or not record.get('build', record.get('build_string', '')).startswith(variant)):
             raise InstallError('Incorrect version or build for ' + name + '.')
-    if version(after['python']['version'])[:2] != version(config['Python'])[:2]:
+    if package_version(after['python']['version'])[:2] != version(config['Python'])[:2]:
         raise InstallError('Python 3.14 is required.')
-    spyder = version(after['spyder']['version'])
+    spyder = package_version(after['spyder']['version'])
     if spyder < version(config['Spyder']) or spyder[0] != version(config['Spyder'])[0]:
         raise InstallError('Incompatible Spyder version.')
     abi = after['python_abi'].get('build', after['python_abi'].get('build_string', ''))
@@ -230,66 +240,139 @@ def write_json(path, value):
     atomic_bytes(path, (json.dumps(value, indent=2, ensure_ascii=True) + '\n').encode(), 0o600)
 
 
+STATE_NAME = '.scientific-python-installer-state'
+LOCK_NAME = '.science-installer.lock'
+RECEIPT_NAME = '.science-env-owner.json'
+STATE_PURPOSE = 'Scientific Python installer state'
+LOCK_PURPOSE = 'Scientific Python installer lock'
+RECEIPT_PURPOSE = 'Science environment ownership receipt'
+RECOVERY_ACTION = 'Use menu R to review recognition or recovery for this root. Keep the existing files.'
+MANAGED_PATHS = {
+    'bin': 'Micromamba executables', 'pkgs': 'Micromamba package cache',
+    'envs': 'Micromamba environments directory', 'tmp': 'Micromamba temporary directory',
+    'share': 'Micromamba support directory', 'envs/science': 'Science environment',
+    'envs/science/conda-meta': 'Science package database', STATE_NAME: STATE_PURPOSE,
+    LOCK_NAME: LOCK_PURPOSE, RECEIPT_NAME: RECEIPT_PURPOSE,
+    '.science-root-owner.json': 'Micromamba executable ownership receipt',
+    '.science-launchers.json': 'Science launcher receipt',
+    '.science-launch': 'Private launcher data', '.science-startup': 'Spyder startup data',
+    '.science-shells': 'Science shell usage records', 'science-runtime.json': 'Runtime report',
+    'science-diagnostics.json': 'Diagnostics report', 'science-removal.json': 'Removal report',
+    'science-spyder-startup.json': 'Spyder startup report',
+    'science-fontconfig-repair.json': 'Fontconfig repair report',
+    'science-launch-context.json': 'Spyder launch diagnostics',
+}
+DIRECTORY_PATHS = {'bin', 'pkgs', 'envs', 'tmp', 'share', 'envs/science',
+                   'envs/science/conda-meta', '.science-launch', '.science-startup', '.science-shells'}
+
+
+def metadata_error(path, purpose, code, problem, *, info=None):
+    return safety.PreflightBlocked(safety.preflight_issue(
+        path, purpose, code, problem, RECOVERY_ACTION, info=info))
+
+
 def read_state(root):
-    state = Path(root) / '.scientific-python-installer-state'
-    if not state.is_file():
+    path = Path(root) / STATE_NAME
+    if not os.path.lexists(path):
         return {}
-    return dict(line.split('=', 1) for line in state.read_text(encoding='utf-8').splitlines() if '=' in line)
+    try:
+        # Legacy writers also used this key=value format. Allow extension
+        # fields and ignore comments or blank lines as earlier readers did.
+        pairs = [line.split('=', 1) for line in ownership_file(path, package_metadata=True, purpose=STATE_PURPOSE).decode().splitlines()
+                 if '=' in line]
+    except UnicodeError as error:
+        raise metadata_error(path, STATE_PURPOSE, 'invalid_state', 'Installer state is not valid UTF-8.') from error
+    state = dict(pairs)
+    if len(state) != len(pairs):
+        raise metadata_error(path, STATE_PURPOSE, 'invalid_state', 'Installer state has duplicate keys.')
+    return state
+
+
+def root_issues(root, home=None, allow_new=False, existing=False, *, writable=True):
+    home = Path(home) if home is not None else Path.home()
+    purpose = 'Selected Micromamba root'
+    safe_root = 'Select a dedicated Micromamba directory or use Existing mode to select your previous root.'
+    if root in (Path('/'), home, Path('/home'), Path('/usr'), Path('/tmp'), Path('/var'), Path('/opt')):
+        return [safety.preflight_issue(root, purpose, 'shared_root', 'This path is a system or shared directory.', safe_root)]
+    if not root.is_absolute() or '=' in str(root) or 'envs' in root.parts:
+        return [safety.preflight_issue(root, purpose, 'invalid_root', 'Use an absolute root outside any envs directory, without =.', safe_root)]
+    try:
+        info = safety.checked_stat(root, purpose, missing=allow_new, kind='directory')
+    except safety.PreflightBlocked as error:
+        return error.issues
+    issues = []
+    if info is not None:
+        for relative, role in MANAGED_PATHS.items():
+            try:
+                # The kernel lock separately verifies its regular file, ownership
+                # and identity. Root inspection only rejects redirected paths.
+                kind = 'directory' if relative in DIRECTORY_PATHS else 'file' if relative in (STATE_NAME, RECEIPT_NAME) else None
+                safety.checked_stat(root / relative, role, missing=True, kind=kind)
+            except safety.PreflightBlocked as error:
+                issues.extend(error.issues)
+        state_path = root / STATE_NAME
+        if not any(item['path'] == str(state_path) for item in issues):
+            try:
+                state = read_state(root)
+                if os.path.lexists(state_path) and state.get('managed_by') != safety.PRODUCT:
+                    raise metadata_error(state_path, STATE_PURPOSE, 'foreign_state',
+                                         'A foreign installer state file will not be overwritten.')
+                if not existing and (state.get('mode') == 'existing' or state.get('root_owned') == 'false'):
+                    raise metadata_error(state_path, STATE_PURPOSE, 'existing_layout',
+                                         'This root belongs to an Existing installation; use Existing mode.')
+                if not existing and not state:
+                    issues.append(safety.preflight_issue(root, purpose, 'unmanaged_root',
+                                                        'Existing unmanaged root: select Existing mode.', safe_root))
+            except safety.PreflightBlocked as error:
+                issues.extend(error.issues)
+    parent = root if info is not None else next(part for part in root.parents if part.exists())
+    if writable and not os.access(parent, os.W_OK | os.X_OK):
+        issues.append(safety.preflight_issue(parent, purpose, 'root_not_writable',
+                      'Selected root or its parent is not writable/searchable.', safe_root, info=parent.lstat(),
+                      permissions='Write and search access for the current user'))
+    return issues
 
 
 def guard_root(root, home=None, allow_new=False, existing=False, *, writable=True):
     root = Path(root)
-    home = Path(home) if home is not None else Path.home()
-    if not root.is_absolute() or any(c in str(root) for c in "\n\r\t=") or '..' in root.parts:
-        raise InstallError('Use an absolute root path without control characters, = or .. components.')
-    if root in [Path('/'), home, Path('/home'), Path('/usr'), Path('/tmp'), Path('/var'), Path('/opt')]:
-        raise InstallError('Unsafe root: select a dedicated Micromamba directory.')
-    if 'envs' in root.parts:
-        raise InstallError('A Micromamba root cannot be inside an environment directory.')
-    for part in [root, *root.parents]:
-        if part.is_symlink():
-            raise InstallError('Symlinked root paths are refused; select the real path explicitly.')
-    if root.exists() and not root.is_dir():
-        raise InstallError('Root is not a directory.')
-    if root.exists():
-        state = read_state(root)
-        if (root / '.scientific-python-installer-state').exists() and state.get('managed_by') != 'scientific-python-ubuntu':
-            raise InstallError('A foreign installer state file will not be overwritten.')
-        if not existing and (state.get('mode') == 'existing' or state.get('root_owned') == 'false'):
-            raise InstallError('This root belongs to an Existing installation; use Existing mode.')
-        if not existing and read_state(root).get('managed_by') != 'scientific-python-ubuntu':
-            raise InstallError('Existing unmanaged root: select Existing mode.')
-        for child in ['bin', 'pkgs', 'envs', 'tmp', 'share', 'envs/science', '.scientific-python-installer-state',
-                      '.science-installer.lock', 'science-runtime.json', 'science-diagnostics.json',
-                      'envs/science/conda-meta', '.science-startup', '.science-shells', 'science-removal.json', 'science-spyder-startup.json', 'science-fontconfig-repair.json', '.science-root-owner.json', '.science-env-owner.json', '.science-launchers.json', '.science-launch', 'science-launch-context.json']:
-            target = root / child
-            if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
-                raise InstallError('A managed path is symlinked or points outside the selected root.')
-    elif not allow_new:
-        raise InstallError('Selected root does not exist.')
-    parent = root if root.exists() else next(p for p in root.parents if p.exists())
-    if writable and not os.access(parent, os.W_OK | os.X_OK):
-        raise InstallError('Selected root is not writable.')
+    if issues := root_issues(root, home, allow_new, existing, writable=writable):
+        raise safety.PreflightBlocked(*issues)
     return root
 
 
-def ownership_file(path, *, package_metadata=False):
+def ownership_file(path, *, package_metadata=False, purpose='Installer ownership evidence'):
     """Read user-owned evidence and ensure the file identity remains stable."""
-    safety.plain_path(path)
-    info = path.lstat()
+    info = safety.checked_stat(path, purpose, kind='file')
     writable_mask = 0o002 if package_metadata else 0o022
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & writable_mask or info.st_nlink != 1:
-        raise InstallError('Unsafe permissions or file type for ownership evidence: ' + str(path))
-    content, identity, mode = safety.read_regular(path)
+    problem = None
+    if info.st_uid != os.getuid():
+        problem = 'Ownership evidence belongs to another user.'
+    elif info.st_nlink != 1:
+        problem = 'Ownership evidence has more than one hard link.'
+    elif info.st_mode & writable_mask:
+        problem = 'Unsafe permissions for ownership evidence: other accounts can write to it.'
+    if problem:
+        raise safety.PreflightBlocked(safety.preflight_issue(
+            path, purpose, 'unsafe_ownership_evidence', problem, RECOVERY_ACTION, info=info,
+            owner=f'Current user (UID {os.getuid()})',
+            permissions='No write access for other users' if package_metadata else 'No group or other write access'))
+    try:
+        content, identity, mode = safety.read_regular(path)
+    except OSError as error:
+        raise metadata_error(path, purpose, 'unreadable_evidence', f'Cannot read ownership evidence: {error.strerror}.', info=info) from error
     if identity != (info.st_dev, info.st_ino) or mode != stat.S_IMODE(info.st_mode):
-        raise InstallError('Ownership evidence changed while being read: ' + str(path))
+        raise metadata_error(path, purpose, 'changed_evidence', 'Ownership evidence changed while being read.', info=info)
     return content
 
 
-def ownership_json(path):
-    value = json.loads(ownership_file(path))
+def ownership_json(path, *, purpose='Installer ownership evidence'):
+    content = ownership_file(path, purpose=purpose)
+    try:
+        value = json.loads(content, object_pairs_hook=record_check.unique_keys)
+    except (ValueError, RecursionError) as error:
+        raise metadata_error(path, purpose, 'invalid_ownership_evidence', 'Invalid or ambiguous ownership JSON.') from error
     if not isinstance(value, dict):
-        raise InstallError('Expected an ownership object: ' + str(path))
+        raise metadata_error(path, purpose, 'invalid_ownership_evidence', 'Expected an ownership object.')
     return value
 
 
@@ -478,10 +561,9 @@ def write_migration_receipt(root, home, mm, approved_evidence):
             os.link(Path(temp.name).name, '.science-env-owner.json', src_dir_fd=anchor, dst_dir_fd=anchor, follow_symlinks=False)
 
 
-class OwnershipReceiptError(InstallError):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
+class OwnershipReceiptError(safety.PreflightBlocked):
+    def __init__(self, path, code, message):
+        super().__init__(safety.preflight_issue(path, RECEIPT_PURPOSE, code, message, RECOVERY_ACTION))
 
 
 def receipt_executable(path):
@@ -491,30 +573,33 @@ def receipt_executable(path):
 def owned_science(root):
     root = Path(root)
     prefix = root / 'envs/science'
-    receipt_path = root / '.science-env-owner.json'
+    receipt_path = root / RECEIPT_NAME
     owner_path = prefix / '.science-owner.json'
-    safety.plain_path(prefix, missing=True)
+    safety.checked_stat(prefix, 'Science environment', missing=True, kind='directory')
     if not os.path.lexists(receipt_path):
         return False
-    receipt = ownership_json(receipt_path)
+    receipt = ownership_json(receipt_path, purpose=RECEIPT_PURPOSE)
     expected = {'managed_by': safety.PRODUCT, 'scope': 'science-environment',
                 'root': str(root), 'prefix': str(prefix)}
     if any(receipt.get(key) != value for key, value in expected.items()):
-        raise InstallError('Environment ownership receipt has a different root, prefix or scope.')
+        raise OwnershipReceiptError(receipt_path, 'receipt_scope', 'Environment ownership receipt has a different root, prefix or scope.')
     phase = receipt.get('phase')
     executable = receipt.get('micromamba_exe')
     if phase not in ('download', 'transaction', 'installed', 'migration', 'creating', 'updating'):
-        raise OwnershipReceiptError('invalid_phase', 'Environment ownership receipt has an invalid phase.')
+        raise OwnershipReceiptError(receipt_path, 'invalid_phase', 'Environment ownership receipt has an invalid phase.')
     if not receipt_executable(executable):
-        raise OwnershipReceiptError('invalid_executable', 'Environment ownership receipt has an invalid executable path.')
+        raise OwnershipReceiptError(receipt_path, 'invalid_executable', 'Environment ownership receipt has an invalid executable path.')
     if not prefix.exists():
         return phase != 'migration'  # Migration never authorizes a different/absent prefix.
     info = prefix.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
-        raise InstallError('Science directory ownership or permissions are ambiguous.')
+        raise safety.PreflightBlocked(safety.preflight_issue(
+            prefix, 'Science environment', 'unsafe_prefix', 'Science directory ownership or permissions are ambiguous.',
+            RECOVERY_ACTION, info=info, owner=f'Current user (UID {os.getuid()})',
+            permissions='A directory without write access for other users'))
     identity = receipt.get('prefix_identity')
     if not (phase == 'download' and identity is None) and identity != [info.st_dev, info.st_ino]:
-        raise InstallError('Science directory identity differs from the ownership receipt.')
+        raise metadata_error(prefix, 'Science environment', 'prefix_changed', 'Science directory identity differs from the ownership receipt.')
     if phase == 'migration':
         home = root.parent if receipt.get('format') == 'ubuntu-lts-v3' else Path.home()
         evidence = checked_migration_evidence(root, home, executable, receipt.get('format'))
@@ -522,8 +607,9 @@ def owned_science(root):
             raise InstallError('Legacy evidence changed since migration. The environment is preserved.')
         return True
     has_marker = os.path.lexists(owner_path)
-    if has_marker and ownership_json(owner_path) != {'managed_by': safety.PRODUCT, 'root': str(root)}:
-        raise InstallError('Science directory marker disagrees with the environment ownership receipt.')
+    if has_marker and ownership_json(owner_path, purpose='Science environment ownership marker') != {'managed_by': safety.PRODUCT, 'root': str(root)}:
+        raise metadata_error(owner_path, 'Science environment ownership marker', 'marker_mismatch',
+                             'Science directory marker disagrees with the environment ownership receipt.')
     if phase == 'download':
         # The downloader reservation authorizes only an empty environment skeleton.
         allowed = {'conda-meta', 'conda-meta/history', '.science-owner.json'}
@@ -536,7 +622,8 @@ def owned_science(root):
     if has_marker or receipt.get('native_schema') == 1:
         return True
     if phase != 'installed':
-        raise InstallError('Interrupted Science transaction lacks its directory ownership marker.')
+        raise metadata_error(owner_path, 'Science environment ownership marker', 'missing_ownership_marker',
+                             'Interrupted Science transaction lacks its directory ownership marker.')
     verify_legacy_science(root, prefix, receipt)
     return True
 
@@ -544,38 +631,210 @@ def owned_science(root):
 def guard_science(root):
     prefix = Path(root) / 'envs/science'
     if prefix.exists() and not owned_science(root):
-        raise InstallError('Science ownership is unverified. A matching .science-env-owner.json receipt is required; the environment was preserved.')
+        raise OwnershipReceiptError(Path(root) / RECEIPT_NAME, 'ownership_unverified',
+                                    'Science ownership is unverified. A matching .science-env-owner.json receipt is required.')
 
 
 def lock_key(root):
     return os.getpid(), threading.get_ident(), str(Path(root).absolute())
 
 
+def lock_issue(path, code, problem, *, info=None, action=RECOVERY_ACTION, reason=None, modified=False):
+    return safety.preflight_issue(
+        path, LOCK_PURPOSE, code, problem, action, info=info, owner=f'Current user (UID {os.getuid()})',
+        permissions='0600 (regular, empty, single-link file)', repair_reason=reason, modified=modified)
+
+
+def lock_directory_snapshot(root):
+    purpose = 'Directory protecting the Scientific Python installer lock'
+    safety.checked_stat(root, purpose, kind='directory')
+    private_parent = False
+    chain = []
+    uid = os.getuid()
+    for part in (*reversed(root.parents), root):
+        info = part.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        # A sticky /tmp protects entries owned by the directory owner or
+        # the selected user. A user-only ancestor also shields a 0775 root
+        # in the user's own group, as in the supported XDG layout.
+        protected = (part != root and mode & stat.S_ISVTX
+                     or private_parent and not mode & 0o002 and info.st_gid == os.getgid())
+        if (not stat.S_ISDIR(info.st_mode) or (part == root and info.st_uid != uid)
+                or (mode & 0o022 and not protected)):
+            raise safety.PreflightBlocked(safety.preflight_issue(
+                part, purpose, 'unsafe_lock_directory',
+                'The directory permits untrusted replacement of the installer lock or its path.',
+                'Select the original user-controlled root or ask the directory owner to review access.',
+                info=info, owner=f'Current user (UID {uid}) for the root; trusted owner for its ancestors',
+                permissions='No untrusted write access to path entries',
+                repair_reason='The installer does not change directory ownership or permissions.'))
+        chain.append((info.st_dev, info.st_ino, info.st_uid, info.st_gid, mode))
+        private_parent |= info.st_uid == uid and not (mode & 0o011)
+    return chain
+
+
+def check_lock_file(path, info):
+    mode = stat.S_IMODE(info.st_mode)
+    problem = None
+    if not stat.S_ISREG(info.st_mode):
+        problem = 'The lock is not a regular file. Links and special files are refused.'
+    elif info.st_uid != os.getuid():
+        problem = 'The lock is owned by another user.'
+    elif info.st_nlink != 1:
+        problem = 'The lock has more than one hard link.'
+    elif info.st_size:
+        problem = 'The lock contains data; the historical Ubuntu lock is empty.'
+    elif mode & 0o7022 and (mode != 0o664 or info.st_gid != os.getgid()):
+        problem = 'The lock has write or special permissions outside the recognized legacy pattern.'
+    if problem:
+        raise safety.PreflightBlocked(lock_issue(path, 'unsafe_lock', problem, info=info,
+            reason='Only a recognized legacy lock from this installer can be normalized.'))
+    return mode == 0o664
+
+
+def legacy_lock_provenance(root):
+    # Reuse the same ownership proof as Update and the archived Ubuntu
+    # migration. A matching filename alone never establishes provenance.
+    if owned_science(root):
+        return True
+    if os.path.lexists(root / RECEIPT_NAME):
+        return False
+    try:
+        migration_evidence(root, Path.home())
+    except (OSError, ValueError, InstallError):
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def locked(root, reuse=False):
     import fcntl
+    root = Path(root)
     key = lock_key(root)
     if reuse and key in _HELD_LOCKS:
-        yield
+        yield False
         return
-    path = Path(root) / '.science-installer.lock'
-    safety.plain_path(path, missing=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise InstallError('Unsafe installer lock ownership or permissions.')
+    path = root / LOCK_NAME
+    chain = lock_directory_snapshot(root)
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_gid,
+                info.st_mode, info.st_nlink, info.st_size)
+
+    def verify_entry(directory, expected, *, modified=False):
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise OperationBlocked('Another installer operation holds the lock. Wait for it to finish and recheck.') from exc
-        _HELD_LOCKS[key] = fd
+            actual = os.stat(LOCK_NAME, dir_fd=directory, follow_symlinks=False)
+            unchanged = (stamp(actual) == expected == stamp(os.fstat(fd))
+                         and lock_directory_snapshot(root) == chain)
+        except (OSError, InstallError):
+            unchanged = False
+        if not unchanged:
+            raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_changed',
+                'The lock or its directory changed identity or metadata during inspection.',
+                reason='The opened descriptor no longer agrees with the current path.',
+                action='Wait for other installer activity to finish. Review the selected root through Diagnostics.',
+                modified=modified))
+
+    with safety.directory_fd(root) as directory:
+        opened = os.fstat(directory)
+        if (opened.st_dev, opened.st_ino) != chain[-1][:2]:
+            raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_changed', 'The lock directory was replaced.'))
+        info = None
+        created = False
         try:
-            yield
+            try:
+                fd = os.open(LOCK_NAME, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+                created = True
+            except FileExistsError:
+                info = os.stat(LOCK_NAME, dir_fd=directory, follow_symlinks=False)
+                check_lock_file(path, info)
+                fd = os.open(LOCK_NAME, flags, dir_fd=directory)
+        except OSError as error:
+            raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_open_failed',
+                f'Cannot open the lock: {error.strerror}.', info=info)) from error
+        try:
+            if info is None:
+                info = os.fstat(fd)
+            expected = stamp(info)
+            verify_entry(directory, expected)
+            legacy = check_lock_file(path, info)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ActiveInstallerLock(lock_issue(path, 'installer_lock_active',
+                    'Another installer operation holds the lock.', info=info,
+                    reason='The live kernel lock could not be acquired.',
+                    action='Wait for the other installer to finish and retry. Leave its lock file in place.')) from error
+            except OSError as error:
+                raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_failed',
+                    f'Cannot acquire the kernel lock: {error.strerror}.', info=info)) from error
+            if legacy or (created and stat.S_IMODE(info.st_mode) != 0o600):
+                if legacy and not legacy_lock_provenance(root):
+                    raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_unverified',
+                        'The 0664 file could not be linked to a verified Scientific Python installation.', info=info,
+                        reason='The installer cannot establish the provenance of this legacy lock.'))
+                verify_entry(directory, expected)
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError as error:
+                    raise safety.PreflightBlocked(lock_issue(path, 'installer_lock_migration_failed',
+                        f'Could not set lock permissions to 0600: {error.strerror}.', info=info,
+                        action='Verify write access to the selected root and retry the installer. If the error persists, use Diagnostics.',
+                        modified=created)) from error
+                expected = (*expected[:4], stat.S_IFREG | 0o600, *expected[5:])
+                verify_entry(directory, expected, modified=True)
+                if legacy:
+                    print('Legacy installer lock: normalized 0664 to 0600 under the exclusive lock.', flush=True)
+            else:
+                verify_entry(directory, expected)
+            _HELD_LOCKS[key] = fd
+            try:
+                yield legacy
+            finally:
+                _HELD_LOCKS.pop(key)
         finally:
-            _HELD_LOCKS.pop(key)
-    finally:
-        os.close(fd)
+            os.close(fd)
+
+
+def guard_update(root, home=None, allow_new=False, existing=False):
+    root = Path(root)
+    issues = root_issues(root, home, allow_new, existing)
+    # Check only independent resources. Do not follow a refused ancestor or
+    # interpret metadata below a directory already known to be unsafe.
+    def inspect(path, purpose, check, *, missing=True, kind='file'):
+        if any(Path(item['path']) == path or Path(item['path']) in path.parents for item in issues):
+            return
+        try:
+            if (info := safety.checked_stat(path, purpose, missing=missing, kind=kind)) is not None:
+                check(info)
+        except safety.PreflightBlocked as error:
+            issues.extend(error.issues)
+        except (OSError, ValueError, RecursionError) as error:
+            issues.append(safety.preflight_issue(path, purpose, 'invalid_metadata', str(error), RECOVERY_ACTION))
+
+    if not any(Path(item['path']) == root or Path(item['path']) in root.parents for item in issues):
+        try:
+            if root.exists():
+                lock_directory_snapshot(root)
+                inspect(root / LOCK_NAME, LOCK_PURPOSE, lambda info: check_lock_file(root / LOCK_NAME, info), kind=None)
+        except safety.PreflightBlocked as error:
+            issues.extend(error.issues)
+        inspect(root / RECEIPT_NAME, RECEIPT_PURPOSE, lambda _: guard_science(root))
+
+    config = science_config.active_path().absolute()
+    inspect(config, 'Installer package settings', lambda _: science_config.migrate(science_config.read_json(config), BUNDLE))
+    listing = science_config.package_list(config)
+    if any(item['path'] == str(config) for item in issues):
+        inspect(listing, 'Editable package list', lambda _: None)
+    else:
+        inspect(listing, 'Editable package list',
+                lambda _: science_config.require_workflow(science_config.effective(BUNDLE, config)))
+    inspect(config.with_name('science-config-origins.json'), 'Package configuration origin record',
+            lambda _: science_config._origin_known(config, root))
+    if issues:
+        raise safety.PreflightBlocked(*issues)
+    return root
 
 
 def platform_guard():
@@ -851,7 +1110,26 @@ def cleanup_legacy(root, targets, home=None):
 # device runtime and linker inputs are separate conda-forge Linux packages.
 CUDA_DEVELOPMENT = ('cuda-nvcc-tools', 'cuda-nvcc-dev_linux-64',
                     'cuda-cudart-dev_linux-64', 'cuda-cudart-static_linux-64')
-CUDA_129_HOST = ('gxx_linux-64=14.4', 'sysroot_linux-64=2.39')
+# NVCC 12.9 accepts GCC 6 through 14. Keep the sysroot compatible with
+# the oldest supported Ubuntu host (glibc 2.39) and let the solver pick a build.
+CUDA_129_HOST = {'gxx_linux-64': ('6', '15'), 'sysroot_linux-64': (None, '2.40')}
+
+
+def cuda_host_requests():
+    return [name + (f'>={minimum},' if minimum else '') + f'<{maximum}'
+            for name, (minimum, maximum) in CUDA_129_HOST.items()]
+
+
+def check_cuda_development(installed):
+    missing = set(CUDA_DEVELOPMENT) - installed.keys()
+    if missing:
+        raise InstallError('Required CUDA development packages are missing: ' + ', '.join(sorted(missing)))
+    if package_version(installed['cuda-version']['version'])[:2] == (12, 9):
+        for name, (minimum, maximum) in CUDA_129_HOST.items():
+            selected = package_version(installed[name]['version']) if name in installed else None
+            if selected is None or selected >= version(maximum) or (minimum and selected < version(minimum)):
+                raise InstallError('Incompatible CUDA host toolchain package: ' + name)
+
 
 
 def native_command(mm, root, prefix, operation, channels, freeze=False, repair=False):
@@ -945,7 +1223,7 @@ def solve_cuda(root, prefix, mm, config, before, command, requested, runner, env
     series = '.'.join(selected.split('.')[:2])
     requested[runtime_bound] = 'cuda-version=' + series
     if series == '12.9':
-        requested.extend(spec for spec in CUDA_129_HOST if spec_name(spec) not in direct)
+        requested.extend(spec for spec in cuda_host_requests() if spec_name(spec) not in direct)
     print(f"Selected CUDA {series}; minimum GPU compute capability {settings['architecture']}.", flush=True)
     if assert_cuda_solution(after, settings):
         print('This CUDA version uses NVIDIA minor compatibility. New driver features and PTX JIT may require a newer driver.', flush=True)
@@ -1042,13 +1320,7 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
         check_plan({'success': True}, installed, config)
         if cuda:
             assert_cuda_solution(installed, cuda)
-            tools = [*CUDA_DEVELOPMENT]
-            if version(installed['cuda-version']['version'])[:2] == (12, 9):
-                tools += list(CUDA_129_HOST)
-            for item in tools:
-                name, _, expected = item.partition('=')
-                if name not in installed or (expected and not installed[name]['version'].startswith(expected)):
-                    raise InstallError('The required CUDA development package is missing or incompatible: ' + item)
+            check_cuda_development(installed)
         if repair:
             record_check.require_clean(prefix)
         write_json(root / '.science-env-owner.json', {**receipt, 'phase': 'installed'})
@@ -1279,7 +1551,9 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
     if previous_manifest != source_manifest:
         atomic_bytes(old_manifest, source_manifest, 0o644)
     snapshot = support / 'science-release.json'
-    current = science_config.active_path().read_bytes()
+    effective = science_config.effective(directory)
+    current = (json.dumps({key: effective[key] for key in ('SchemaVersion', 'Channels', 'ScientificPackages')},
+                          indent=2, ensure_ascii=False) + '\n').encode()
     if not snapshot.is_file() or safety.read_regular(snapshot)[0] != current:
         atomic_bytes(snapshot, current, 0o600)
     wrapper = (Path(directory) / 'spyder-launcher.sh').read_text().replace('@ROOT@', shlex.quote(str(root))).replace('@MM@', shlex.quote(str(mm))).replace('@ROOT_ID@', root_id).encode()
@@ -1337,8 +1611,8 @@ def diagnostics(root, output, deep=False):
             current = records(prefix)
             integrity = {'status': 'PASS' if current else 'FAIL', 'record_count': len(current), 'deep': False,
                          'packages': [public_record(record) for record in current.values()]}
-        except (OSError, ValueError, InstallError) as error:
-            integrity = {'status': 'FAIL', 'record_count': 0, 'deep': False, 'reason': str(error)}
+        except (OSError, ValueError, InstallError):
+            integrity = {'status': 'FAIL', 'record_count': 0, 'deep': False, 'reason': 'unreadable_package_metadata'}
     report = {'schema': 5, 'collection_status': 'SUCCESS', 'platform': sys.platform,
               'environment_present': prefix.is_dir(), 'integrity': integrity,
               'transaction': transaction_state(root), 'legacy_recovery': legacy_inventory(root),
@@ -1704,18 +1978,23 @@ def total_removal_plan(root, home, inventory):
 
 
 def apply_total_removal(root, home, approved, inventory):
-    lock_name = '.science-installer.lock'
+    lock_name = LOCK_NAME
     # A standalone Micromamba root has no installer lock until Apply.
     # Compare before creating it and exclude only that one creation afterward.
     if total_removal_plan(root, home, inventory()) != approved:
         raise InstallError('Deletion plan changed after approval; no targets removed.')
     lock_expected = lock_name in approved['tree']['entries']
-    with locked(root):
+    with locked(root) as migrated:
         current = total_removal_plan(root, home, inventory())
-        comparison = current
+        compared_entries = dict(current['tree']['entries'])
         if not lock_expected:
-            comparison = {**current, 'tree': {**current['tree'], 'entries': {
-                name: data for name, data in current['tree']['entries'].items() if name != lock_name}}}
+            compared_entries.pop(lock_name, None)
+        elif migrated:
+            before, after = approved['tree']['entries'][lock_name], compared_entries.get(lock_name)
+            if (after and before[:2] == after[:2] and before[3:] == after[3:]
+                    and stat.S_IMODE(before[2]) == 0o664 and stat.S_IMODE(after[2]) == 0o600):
+                compared_entries[lock_name] = before
+        comparison = {**current, 'tree': {**current['tree'], 'entries': compared_entries}}
         if comparison != approved:
             raise InstallError('Deletion plan changed after approval; no targets removed.')
         completed = []

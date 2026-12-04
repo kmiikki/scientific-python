@@ -257,7 +257,7 @@ function Invoke-ScienceTotalRemoval {
         $plan=& $Recheck
         if((Get-ScienceRemovalPlanDigest $plan) -cne (Get-ScienceRemovalPlanDigest $Approved)){throw 'The inventory or file identities changed after approval.'}
         if($plan.Files.ContainsKey($lockPath)){
-            $lease=[IO.File]::Open($lockPath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            $lease=(Open-ScienceInstallerLock $lockPath -Mode Open)
         }
         $order=@($plan.Files.Keys | Where-Object {$_ -ine $Approved.Root -and $_ -ine $lockPath} | Sort-Object -Property Length -Descending)
         $heartbeat=[Diagnostics.Stopwatch]::StartNew()
@@ -298,6 +298,7 @@ function Invoke-ScienceTotalRemoval {
         }
         return [pscustomobject]@{Status='SUCCESS';Root=$plan.Root;Completed=$seen.Count;Incomplete=$null}
     }catch{
+        if(-not $seen.Count -and $_.Exception.Data['ScienceIssues']){throw}
         return [pscustomobject]@{Status=$(if($seen.Count){'PARTIAL'}else{'BLOCKED'});Root=$Approved.Root;Completed=$seen.Count;
             EntriesCompleted=@($seen.ToArray());Incomplete=$failed;Error=$_.Exception.Message;
             Recovery='Keep the remaining files and inspect the first failure. Other roots are outside the deletion plan. No automatic rollback was attempted.'}

@@ -9,6 +9,8 @@ $work=Join-Path $TempRoot ('windows-native-'+[Guid]::NewGuid().ToString('N'))
 . (Join-Path $root 'windows/science-opencl-migration.ps1')
 
 $realNative=(Get-Command Invoke-ScienceNative).ScriptBlock
+$nativeWindows=[Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$shell=if($nativeWindows){(Get-Process -Id $PID).Path}else{Join-Path $PSHOME 'pwsh'}
 $tokens=$null
 $parseErrors=$null
 $launcher=[Management.Automation.Language.Parser]::ParseFile(
@@ -289,7 +291,7 @@ try {
 
     $scriptText='Start-Sleep -Milliseconds 2300; [Console]::WriteLine(''{"success":true}'')'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($scriptText))
-    $messages=@(& $realNative (Join-Path $PSHOME 'powershell.exe') @('-NoProfile','-EncodedCommand',$encoded) @{} -Status 'Synthetic CUDA solve' 6>&1)
+    $messages=@(& $realNative $shell @('-NoProfile','-EncodedCommand',$encoded) @{} -Status 'Synthetic CUDA solve' 6>&1)
     Check (($messages[-1].Stdout.Trim() -ceq '{"success":true}') -and $messages[-1].ExitCode -eq 0) 'Progress corrupted the captured native JSON.'
     Check ((($messages | ForEach-Object {$_.ToString()}) -join '|') -match 'Synthetic CUDA solve\. No user input is required\..*elapsed') 'The slow native solve did not show a start and periodic elapsed time.'
     Write-Host 'PASS captured native solve reports progress without changing its JSON'
@@ -339,7 +341,6 @@ try {
     Check ((Get-ScienceRecords $layout.Science).ContainsKey($loader)) 'OpenCL migration removed a package record.'
     Write-Host 'PASS OpenCL stock migration validates originals before any write, preserves cache links and is repeatable'
 
-    $shell=(Get-Process -Id $PID).Path
     $child=Join-Path $work 'process smoke.ps1'
     $resultFile=Join-Path $work 'process result.json'
     [IO.File]::WriteAllText($child,@'

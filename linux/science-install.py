@@ -42,6 +42,43 @@ def print_installer_heading(version):
     print(f'\n{heading}\n' + '=' * len(heading) + '\n')
 
 
+def report_preflight(error, action, home=None, output=None, *, before_changes=True):
+    """Show local details and keep them separate from shareable Diagnostics."""
+    heading = f'{action} BLOCKED'
+    issues = error.issues
+    if output is None:
+        logs = (home or Path.home()) / '.local/state/scientific-python/logs'
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        output = logs / (stamp + '.preflight.json')
+    report = {'operation': action, 'status': 'BLOCKED', 'issues': issues}
+    if before_changes:
+        report.update(package_transaction='NOT STARTED', existing_environment='PRESERVED')
+    print(f'\n{heading}\n' + '=' * 60, file=sys.stderr)
+    print(f'\nBlocking issues: {len(issues)}', file=sys.stderr)
+    for index, issue in enumerate(issues, 1):
+        print(f"\n[{index}/{len(issues)}] {issue['purpose']}\n" + '-' * 60, file=sys.stderr)
+        print(f"Path:\n  {issue['path']}\n\nProblem:\n  {issue['problem']}", file=sys.stderr)
+        information = (('Current owner', 'owner'), ('Current permissions', 'permissions'),
+                       ('Expected owner', 'expected_owner'), ('Expected permissions', 'expected_permissions'))
+        for label, key in information:
+            if issue[key] is not None:
+                print(f'{label:<22} {issue[key]}', file=sys.stderr)
+        repair = 'Attempted; review the reported change.' if issue['modified'] else 'No change made.'
+        print(f"\nAutomatic repair: {repair}\n  {issue['repair_reason']}\n"
+              f"\nRequired action:\n  {issue['action']}\n"
+              f"\nFile modified: {'Yes' if issue['modified'] else 'No'}", file=sys.stderr)
+    print('\n' + '=' * 60, file=sys.stderr)
+    if before_changes:
+        print('Package transaction: NOT STARTED\nExisting environment: PRESERVED', file=sys.stderr)
+    try:
+        m.safety.plain_path(output, missing=True)
+        m.write_json(output, report)
+        print(f'\nLocal diagnostic report:\n  {output}', file=sys.stderr)
+    except (m.InstallError, OSError) as save_error:
+        print(f'\nCould not save the local diagnostic report: {save_error}', file=sys.stderr)
+    print('=' * 60 + '\n', file=sys.stderr, flush=True)
+
+
 def ask(prompt, default=None, reader=input):
     answer = reader(prompt).strip()
     return answer if answer else default
@@ -237,9 +274,10 @@ def verified_existing_binary(home, root, detection, config):
     return binary
 
 
-def select(home=None, detection=None, reader=input, manage_science=True):
+def select(home=None, detection=None, reader=input, manage_science=True, for_update=False):
     home = Path(home) if home is not None else Path.home()
     detection = detect(home) if detection is None else detection
+    guard = m.guard_update if for_update else m.guard_root
     roots = detection['roots']
     usable = {name: row['executables'] for name, row in detection['details'].items() if row['executables'] and Path(name).is_dir()}
     default = '3' if usable else '1'
@@ -278,7 +316,7 @@ def select(home=None, detection=None, reader=input, manage_science=True):
             answer = ask('Existing root [{}]: '.format(suggested or 'absolute path required'), suggested, reader)
         if not answer: raise m.InstallError('No root selected.')
         root = expand_path(answer, home)
-        m.guard_root(root, home, existing=True)
+        guard(root, home, existing=True)
         binaries = usable.get(str(root))
         if not binaries:
             raise m.InstallError('The selected root has no verified executable association. No changes made.')
@@ -303,7 +341,7 @@ def select(home=None, detection=None, reader=input, manage_science=True):
                   .format(config['MicromambaVersion'], mm, root), flush=True)
     else:
         root = home / ('micromamba' if choice == '1' else '.local/share/mamba') if choice != '4' else expand_path(ask('Custom root (absolute path or ~/path): ', reader=reader) or '', home)
-        m.guard_root(root, home, allow_new=True)
+        guard(root, home, allow_new=True)
         mm = root / 'bin/micromamba'
     if manage_science: m.guard_science(root)
     return mode, root, mm
@@ -518,13 +556,21 @@ def remove_action(root, mm, home, reader=input):
                     print(json.dumps(result, indent=2));return 0 if result['status'] == 'PASS' else 1
                 except m.OperationBlocked as error:
                     result = {'status':'BLOCKED','phase':'installer_lock','reason':str(error)}
-                    print(str(error))
+                    if isinstance(error, m.safety.PreflightBlocked):
+                        report_preflight(error, 'REMOVE', home, log.with_suffix('.preflight.json'))
+                    else:
+                        print(str(error))
                     if ask('Recheck installer lock [r] or return [q]? ', 'q', reader).lower() != 'r': return 2
                 except m.UsageBlocked as error:
                     result = {'status':'BLOCKED','usage':error.report,'reason':str(error)}
                     print(str(error))
                     if not recheck_usage(prefix, 'removed', reader):return 2
         except (m.InstallError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+            if isinstance(error, m.safety.PreflightBlocked) and not hasattr(error, 'removal_report'):
+                report_preflight(error, 'REMOVE', home, log.with_suffix('.preflight.json'))
+                result = {'status': 'FAIL', 'phase': 'preconditions', 'reason': str(error), 'issues': error.issues}
+                print(json.dumps(result, indent=2))
+                return 1
             result=getattr(error, 'removal_report', {'status':'FAIL','reason':str(error),'instruction':'Review the named target and ownership/registry checks. Do not remove the root or shared cache. Retry only the science operation after resolving the reported issue.'});print(json.dumps(result, indent=2));return 1
         finally:
             result.update(root=str(root),micromamba=str(mm),log=str(log),report=str(report_path))
@@ -1248,7 +1294,8 @@ def main():
             return repair_action(root, mm, home, apply=args.apply)
         mode = 'Existing'
     else:
-        mode, root, mm = select(home, detection=detected, manage_science=False)
+        mode, root, mm = select(home, detection=detected, manage_science=False,
+                                for_update=args.action in ('install', 'optional'))
     step(2, 'PASS')
     if args.action != 'remove-root':
         print('Root: {}\nMicromamba executable: {}'.format(root, mm or 'unverified'))
@@ -1266,17 +1313,22 @@ def main():
                 m.science_config.recover_v3(BUNDLE, root, m.LEGACY_V3_SPECS, m.history_specs(root / 'envs/science'))
             if args.action != 'validate':
                 m.science_config.initialize(BUNDLE, root=root, reviewer=input if interactive else None)
+                m.science_config.prepare_package_list(BUNDLE)
             if args.action == 'install':
-                m.science_config.offer_release_packages(BUNDLE, interactive=interactive)
+                m.science_config.offer_release_packages(BUNDLE, interactive=interactive, managed_only=True)
             if args.action == 'optional' or (args.action == 'install' and fresh and interactive):
                 if not select_optional_packages(fresh=fresh, root=root, mm=mm, home=home):
                     return 0
                 args.action = 'install'
             config = m.release()
             m.science_config.require_workflow(config)
-            print('Package configuration: ' + str(m.science_config.active_path()))
+            print('Package list: ' + str(m.science_config.package_list()))
         except m.science_config.ConfigError as exc:
-            raise m.InstallError(str(exc)) from exc
+            path = m.science_config.active_path()
+            raise m.safety.PreflightBlocked(m.safety.preflight_issue(
+                path, 'Active package configuration', 'config_review_failed', str(exc),
+                'Open the package configuration from menu C. Restore the verified original file or review the saved requests before retrying.'
+            )) from exc
     if args.action == 'diagnostics':
         output = args.output or Path.cwd() / 'science-diagnostics.json'
         diagnostics(root, mm, output, home, deep=args.deep, probe_opencl=True)
@@ -1367,7 +1419,16 @@ def main():
             result = 'SUCCESS'
         except (Exception, KeyboardInterrupt) as exc:
             result = 'PENDING' if isinstance(exc, (PreparationPending, m.OperationDeclined)) else 'BLOCKED' if isinstance(exc, (m.UsageBlocked, m.OperationBlocked)) else 'FAIL'
-            step(current_step, result); print('ERROR: ' + str(exc), file=sys.stderr)
+            if isinstance(exc, m.safety.PreflightBlocked):
+                result = 'BLOCKED'
+                step(current_step, result)
+                report_preflight(exc, 'UPDATE' if (root / 'envs/science').exists() else 'INSTALLATION',
+                                 home, log.with_suffix('.preflight.json'), before_changes=current_step < 4)
+                if current_step < 4:
+                    return 2
+            else:
+                step(current_step, result)
+                print('ERROR: ' + str(exc), file=sys.stderr)
             file = root / 'science-runtime.json'
             if current_step == 6 and file.is_file():
                 with contextlib.suppress(OSError, ValueError):
@@ -1379,10 +1440,11 @@ def main():
             except Exception as report_error: print('Diagnostic collection FAIL: ' + str(report_error), file=sys.stderr)
         finally:
             session.close()
-            try:
-                summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, release_version=config['InstallerVersion'])
-            except Exception as summary_error:
-                print('Summary unavailable: ' + str(summary_error), file=sys.stderr)
+            if result != 'BLOCKED' or current_step >= 4:
+                try:
+                    summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, release_version=config['InstallerVersion'])
+                except Exception as summary_error:
+                    print('Summary unavailable: ' + str(summary_error), file=sys.stderr)
 
     # The menu remains open. Direct terminal invocations leave the summary visible.
     return 0 if result == 'SUCCESS' else 2 if result in ['PENDING', 'BLOCKED'] else 1
@@ -1390,5 +1452,11 @@ def main():
 
 if __name__ == '__main__':
     try: sys.exit(main())
+    except m.safety.PreflightBlocked as exc:
+        action = sys.argv[1] if len(sys.argv) > 1 else 'install'
+        heading = {'install': 'UPDATE', 'optional': 'UPDATE', 'validate': 'VALIDATION',
+                   'repair': 'RECOVERY', 'remove-total': 'TOTAL REMOVE'}.get(action, 'REMOVE')
+        report_preflight(exc, heading)
+        sys.exit(2)
     except (m.InstallError, OSError, ValueError, subprocess.SubprocessError, EOFError, KeyboardInterrupt) as exc:
         print('ERROR: ' + str(exc), file=sys.stderr); sys.exit(1)

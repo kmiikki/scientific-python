@@ -159,6 +159,81 @@ class NativeFixture(unittest.TestCase):
         self.assertTrue(self.other.is_dir())
         self.assertTrue((self.root / 'pkgs').is_dir())
 
+    def test_update_entry_migrates_legacy_lock_in_place_and_repeats(self):
+        self.set_local_native()
+        self.assertTrue(self.run_sync())
+        self.assertFalse(self.run_sync())
+        lock = self.root / m.LOCK_NAME
+        lock.chmod(0o664)
+        self.root.chmod(0o775)
+        original_inode = lock.stat().st_ino
+        def snapshot():
+            return {path: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in [*self.prefix.glob('conda-meta/*'), *self.prefix.glob('share/*'),
+                                 self.other / 'preserve.txt'] if path.is_file()}
+        self.output.clear()
+        settings = self.home / '.config/scientific-python/science-release.json'
+        m.write_json(settings, m.science_config.defaults(BUNDLE))
+        m.science_config._bind_origin(settings, self.root)
+        inventory = {'roots': {str(self.root): ['existing directory']}, 'executables': [self.mm],
+                     'details': {str(self.root): {'executables': [self.mm]}}, 'prior': [str(self.root)]}
+        real_sync = m.sync
+
+        for first in (True, False):
+            before = snapshot()
+
+            def sync(root, config, **kwargs):
+                self.assertEqual(snapshot(), before, 'Migration changed package data before Micromamba ran.')
+                return real_sync(root, config, **kwargs, execute=self.execute('y'))
+
+            with (contextlib.redirect_stdout(io.StringIO()) as output,
+                  patch.dict(os.environ, {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config')}),
+                  patch.object(sys, 'argv', ['science-install.py', 'install']),
+                  patch.object(sys.stdin, 'isatty', return_value=True),
+                  patch.object(output, 'isatty', return_value=True),
+                  patch.object(m, 'platform_guard'),
+                  patch.object(m, 'release', return_value=self.config),
+                  patch.object(m, 'sync', side_effect=sync),
+                  patch.object(installer, 'detect', return_value=inventory),
+                  patch.object(installer, 'ask', side_effect=['3', str(self.root), 'n']),
+                  patch.object(installer, 'finalize_launchers', return_value='Not requested'),
+                  patch.object(installer, 'run_runtime', return_value={'status': 'PASS'})):
+                self.assertEqual(installer.main(), 0, output.getvalue())
+            self.assertIn('Package installation: No package changes', output.getvalue())
+            self.assertEqual('normalized 0664 to 0600' in output.getvalue(), first)
+            self.assertIn('All requested packages already installed', self.output[-1])
+            self.assertEqual(lock.stat().st_ino, original_inode)
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+            history = self.prefix / 'conda-meta/history'
+            after = snapshot()
+            self.assertEqual({name: digest for name, digest in after.items() if name != history},
+                             {name: digest for name, digest in before.items() if name != history})
+
+    def test_compatible_new_versions_and_builds_remain_eligible(self):
+        declared = {m.spec_name(spec): {'name': m.spec_name(spec), 'version': '2.20.57', 'build': 'h_new_4'}
+                    for spec in self.config['ScientificPackages']}
+        declared.update(python={'version': '3.14.20', 'build': 'h_new'}, spyder={'version': '6.3.2.post1'},
+                        opencv={'version': '5.8.0', 'build_string': 'qt6_py314_new_7'},
+                        ffmpeg={'version': '9.4.0.post2', 'build_string': 'gpl_h_new_4'},
+                        python_abi={'version': '3.14', 'build': '7_cp314'})
+        declared['apache-arrow-proc']['build'] = 'cpu'
+        identity = m.check_plan({'success': True}, declared, self.config)
+        self.assertEqual(identity['opencv']['version'], '5.8.0')
+        older = {**declared, 'ffmpeg': {'version': '9.0.0', 'build': 'gpl_earlier_1'}}
+        self.assertEqual(m.check_plan({'success': True}, older, self.config)['ffmpeg']['version'], '9.0.0')
+        incompatible = {**declared, 'opencv': {'version': '5.8.0', 'build': 'qt5_other'}}
+        with self.assertRaisesRegex(m.InstallError, 'Incorrect version or build for opencv'):
+            m.check_plan({'success': True}, incompatible, self.config)
+        tools = {name: {'version': '12.9.200'} for name in (*m.CUDA_DEVELOPMENT, 'cuda-version')}
+        for compiler, sysroot in (('14.5.0', '2.39.1'), ('13.3.0', '2.17')):
+            tools.update({'gxx_linux-64': {'version': compiler}, 'sysroot_linux-64': {'version': sysroot}})
+            m.check_cuda_development(tools)
+        self.assertIn('gxx_linux-64>=6,<15', m.cuda_host_requests())
+        self.assertIn('sysroot_linux-64<2.40', m.cuda_host_requests())
+        tools['gxx_linux-64']['version'] = '15.1'
+        with self.assertRaisesRegex(m.InstallError, 'Incompatible CUDA host toolchain'):
+            m.check_cuda_development(tools)
+
     def test_new_interrupted_prefix_remains_owned_without_runtime_or_final_file(self):
         def interrupted(*_):
             raise KeyboardInterrupt()

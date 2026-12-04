@@ -2,7 +2,16 @@
 
 ## Implemented design
 
-Scientific Python is a Micromamba frontend. Package management belongs to the package manager.
+**The installer serves the user, not the other way around.**
+
+Scientific Python is a Micromamba frontend. Package management belongs to the package manager. **The installer exists to reduce complexity for the user, not to introduce additional complexity.** Use sensible defaults, automatic recovery for verified installer artifacts and transparent native decisions.
+
+- **The installer must safely migrate its own legacy metadata and must not require manual repair of ordinary artifacts created by earlier supported versions.** Verify provenance before changing an artifact. Repeat migrations safely and preserve foreign, ambiguous or active resources.
+- **Every blocking installer error must identify the affected resource, explain the reason for the failure, and provide an actionable recovery path whenever one is known.** Collect independent preflight problems without following unsafe paths. The local report can contain full paths and ownership. Shareable Diagnostics uses redacted findings.
+- **Security controls must be proportionate to the actual risk and must not unnecessarily obstruct normal installation, updates or scientific work.** Apply whole-root and deletion safeguards to destructive operations. Accept ordinary derived metadata that has no effect on path authority or package integrity.
+- **Ordinary scientific package customization must be simple, discoverable and user-controlled.** Menu C opens a plain package list in the user's existing editor. The native manager still owns installed package state.
+- **Scientific Python must remain robust against normal package ecosystem evolution. A new upstream package version must not, by itself, require a new installer release.** Use validated capabilities and explicit compatibility ranges. Let the platform's solver select versions and builds. An unsatisfiable plan preserves the existing environment.
+- **Tested versions document compatibility evidence. They must not become mandatory version locks without a justified technical reason.** Preserve user constraints and keep package inventories for reproducing specific tests. Verify the supported Python ABI and scientific capabilities such as the Spyder kernel, Qt6 HighGUI and FFmpeg GPL encode/decode. The shared FFmpeg range covers 9.x. A snapshot of exact packages is an optional user choice.
 
 ### Progress and cancellation
 
@@ -17,12 +26,12 @@ Scientific Python is a Micromamba frontend. Package management belongs to the pa
 | Managed Conda | Same native package responsibilities when missing Micromamba CEP 46 support prevents a compatible CUDA solve |
 | Maintainer tools | Source and distribution checksums, content audit, ZIP creation and independent regression testing |
 
-The installed Science prefix is separate from the executable directory and the runtime launcher bundles. A root can contain several independent environments. The active per-user package JSON records the user's desired direct requests. Config origins identify related installations and preserve migration evidence. Installed packages and dependency history belong to the selected package manager. Administrator operations on Windows are scoped to preparation and use paths and identity selected by the ordinary user's installer.
+The installed Science prefix is separate from the executable directory and the runtime launcher bundles. A root can contain several independent environments. The per-user `packages.txt` records ordinary direct requests. Installer settings retain channels and managed compatibility requests. The pre-existing JSON format is an input to automatic migration and to recovery snapshots. Config origins identify related installations and preserve migration evidence. Installed packages and dependency history belong to the selected package manager. Administrator operations on Windows are scoped to preparation and use paths and identity selected by the ordinary user's installer.
 
 ### Install and update
 
 1. Select the executable, root and Science prefix. Check path ownership, conflicting processes, configuration and platform requirements. A newly placed Micromamba executable is checked against the trusted release metadata.
-2. Review any proposed release-default configuration additions or replacements separately. Construct the requested package specs and channel order, including the selected CPU/CUDA policy. Use read-only solves where needed to choose a compatible CUDA backend or version.
+2. Review changes to known managed defaults separately. Ordinary omissions stay omitted. Construct the requested package specs and channel order, including the selected CPU/CUDA policy. Use read-only solves where needed to choose a compatible CUDA backend or version.
 3. Invoke the selected native package manager in the interactive console. Its confirmation controls the plan it actually executes. If another solver or a revised plan is necessary, that tool displays and requests approval for its own plan.
 4. Use the normal native package cache and install flow. The console displays the package manager's own progress. There is no installer-wide elapsed time limit on the executing package transaction.
 5. Check native completion and the selected prefix, update launchers and other platform components, and run quick functional checks. Run **Validation** separately to exercise deeper database or payload checks and comprehensive functional tests.
@@ -59,7 +68,7 @@ A single installer coordinates package operations aimed at a given prefix. Close
 
 Windows CUDA development validation starts after the PyTorch runtime check passes. It verifies the absolute Science NVCC and checks an already initialized x64 environment first. Otherwise, Microsoft `vswhere` enumerates installations and `vcvars64.bat` sets up each candidate in a child process. The probe checks the actual compiler, linker and SDK headers and libraries. It passes an explicit `-ccbin` to NVCC, places the selected prefix's CUDA libraries first and tries another installed toolset if the selected NVCC explicitly rejects the compiler version. This uses the installed toolkit's compatibility rules as package versions change.
 
-The compiler environment, temporary binaries and JIT cache are scoped to validation. A private Job Object bounds subprocess lifetime. The existing **V** supervisor reports elapsed time while compiler commands run. The report adds the PyTorch runtime outcome and individual toolchain stages with versions and fixed error codes. Missing prerequisites produce **BLOCKED** development results and the remaining **V** phases continue. Compiler details with paths can appear in the local console. The shareable report carries only the classified reason and applicable process exit code. Linux retains the prefix-local GCC and sysroot policy. [Windows CUDA verification](testing.md#094-rc5-verification)
+The compiler environment, temporary binaries and JIT cache are scoped to validation. A private Job Object bounds subprocess lifetime. The existing **V** supervisor reports elapsed time while compiler commands run. The report adds the PyTorch runtime outcome and individual toolchain stages with versions and fixed error codes. Missing prerequisites produce **BLOCKED** development results and the remaining **V** phases continue. Compiler details with paths can appear in the local console. The shareable report carries only the classified reason and applicable process exit code. Linux keeps the prefix-local compiler policy. CUDA 12.9 uses the GCC 6–14 compatibility range and a sysroot compatible with the supported Ubuntu hosts. The package manager selects the available minor versions and builds. [Windows CUDA verification](testing.md#094-rc5-verification)
 
 ### Recovery and deletion
 

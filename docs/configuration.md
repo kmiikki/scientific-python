@@ -1,27 +1,21 @@
 # Package configuration and migration
 
-The release template supplies the initial requests. Your active per-user JSON records the requests, version and build constraints, and channel order that Install/update reads. **Package configuration location** shows the file being used.
+The release template supplies the initial requests. Choose **C — Configure scientific packages** to see the absolute path, edit the list in the system editor or restore the ordinary defaults.
 
-| Platform | Default active file |
+| Platform | Editable package list |
 |---|---|
-| Ubuntu | `$XDG_CONFIG_HOME/scientific-python/science-release.json`, usually `~/.config/scientific-python/science-release.json` |
-| Windows | `%LOCALAPPDATA%\ScientificPython\science-release.json` |
-
-There is one active configuration per user on each platform. The same configuration applies when you select another root. Extracting a new installer leaves the active configuration in place.
+| Ubuntu | `$XDG_CONFIG_HOME/scientific-python/packages.txt`, usually `~/.config/scientific-python/packages.txt` |
+| Windows | `%LOCALAPPDATA%\ScientificPython\packages.txt` |
 
 ## Editing requests
 
-The [default document](../shared/science-release.default.json) illustrates the [schema](../shared/science-release.schema.json). It contains `SchemaVersion`, `Channels` and `ScientificPackages`. Normally edit only the package list. Use named Conda MatchSpecs, one per package, with standard JSON quoting and commas. For example, add `"pingouin"` or replace the existing `"numpy"` entry with `"numpy>=2,<3"`. Duplicate names and invalid requests stop before installation.
+Use one Conda MatchSpec per line. Comments begin with `#`. Blank lines are ignored. A plain name such as `pandas` or a constraint such as `pandas>=2.2,<4` is valid. Remove a line to stop requesting that package. Uninstalling an installed package is a separate native operation. Save and choose **1 — Install/update** to review any resulting package changes.
 
-Preserve compatible requests for `python`, `python_abi`, `spyder`, `apache-arrow-proc`, `opencv` and `ffmpeg`. Current defaults use Python 3.14 with the GIL, Spyder from 6.1.8 within the 6.x series, CPU Arrow, OpenCV 5.1.0 or later with Qt6 and FFmpeg 9.x GPL. The FFmpeg minimum is 9.0.2 on Ubuntu and 9.0.1 on Windows. The native solver can propose version changes to satisfy the complete request set. Review those changes at its prompt.
-
-The ordered `Channels` array defaults to conda-forge. Use trusted channels, and include any channel used in a qualified request in that array. The installer uses the configured channels for its solves. Changing channels can affect compatibility and provenance.
+The installer stores channels and special requests in `science-release.json`. This includes the Python ABI, Spyder compatibility, CPU Arrow, OpenCV Qt6, FFmpeg GPL and PyTorch or its installer-selected CUDA development packages. Menu **O** handles optional PyTorch. Existing channel order, constraints and approved decisions are carried forward when Update or menu C first creates the list.
 
 ### Accepting updated release defaults
 
-Interactive Install/update offers absent requests and replacements for recognized unchanged historical defaults. The default answer is **No**. For example, a 42-request configuration can be offered `reportlab`, `pypdf` and `jinja2`. A historical exact Spyder or OpenCV request can be offered the current default when its text still matches the shipped historical value. Customized constraints and channel choices are preserved. A deliberate omission can be offered again. Decline to retain your existing preference.
-
-Accepting a configuration change and approving a native package plan are separate. If the solve fails or you decline the package plan, the accepted configuration remains available for the next run. Reports distinguish the effective requested set from omissions relative to release defaults. See the [earlier default migration evidence](release-package-upgrade.md).
+Ordinary requests follow the saved list. **C → Restore default package list** explicitly reloads the ordinary defaults. The installer can still offer to replace a recognized historical constraint for an installer-managed package. Review it separately from the native package plan. Validation checks the requested packages and separately reports coverage of the release defaults.
 
 ### Optional PyTorch
 
@@ -35,7 +29,7 @@ The CUDA profile checks the NVIDIA driver, its reported CUDA compatibility and t
 
 Micromamba remains the primary backend. If the solve specifically needs the CEP 46 `__cuda_arch` virtual package and the executable cannot supply it, the installer may set up Conda with the official NVIDIA plugin in an installer-owned `.science-cuda-solver` directory. Its reported hardware must agree with the separate device checks. The user approves Conda's native plan in the console. An absent fallback or genuine GPU incompatibility prevents that CUDA operation. The fallback is managed under the selected root. The installer can retire it when its ownership checks and the selected backend permit. Diagnostics can report the selected backend and fallback status.
 
-The Linux CUDA profile requests NVCC, target headers and device-link libraries. The qualified CUDA 12.9 toolchain uses prefix-local GCC 14.4 and a glibc 2.39 sysroot for compatibility with the newer Ubuntu host. Activation can supply that compiler through `NVCC_CCBIN`. The Windows profile requests the Windows NVCC metapackage. Installation, updates and execution of prebuilt PyTorch CUDA kernels require no Microsoft development tools. On Windows, compiling CUDA source and validating SASS and PTX JIT with **V** require a compatible x64 MSVC toolset and Windows SDK. [Optional CUDA development tools](windows-installation.md#optional-cuda-development-tools)
+The Linux CUDA profile requests NVCC, target headers and device-link libraries. The qualified CUDA 12.9 toolchain used prefix-local GCC 14.4 and glibc sysroot 2.39. The installer accepts GCC 6–14 releases and sysroots below glibc 2.40, so the native solver can choose a supported combination. [NVIDIA compiler policy](https://docs.nvidia.com/cuda/archive/12.9.0/cuda-installation-guide-linux/index.html#host-compiler-support-policy) Activation can supply that compiler through `NVCC_CCBIN`. The Windows profile requests the Windows NVCC metapackage. Installation, updates and execution of prebuilt PyTorch CUDA kernels require no Microsoft development tools. On Windows, compiling CUDA source and validating SASS and PTX JIT with **V** require a compatible x64 MSVC toolset and Windows SDK. [Optional CUDA development tools](windows-installation.md#optional-cuda-development-tools)
 
 A short synchronized PyTorch GPU calculation checks the installed CUDA runtime during a normal CUDA installation. Test NVCC, PTX JIT and GUI workflows separately with **Validation**. Prior testing showed working CUDA 13.4 native GPU code with a driver that rejected PTX 9.4 JIT. CUDA 12.9 passed NVCC, PTX 8.8 and Triton JIT on the tested RTX 5060 Ti. See [testing](testing.md#093-candidate-acceptance) and [known platform limits](known-limitations.md).
 
@@ -65,9 +59,13 @@ $mamba = Join-Path $env:LOCALAPPDATA 'micromamba\micromamba.exe'
 & $mamba remove -r $root -p $prefix --no-prune-deps pingouin
 ```
 
-Independent manual additions can stay installed across normal Install/update. If a manually removed package remains in your JSON, a later approved Install/update can restore it. Review dependency removals in the native plan. For packages available only through pip, use the selected Science interpreter with `-m pip` and keep any pip requirements you need to reproduce. Prefer Conda packages for core compiled dependencies. Replacing a Conda-managed package with a pip wheel can make its records and payload disagree.
+Independent manual additions can stay installed across normal Install/update. If a manually removed package remains in your package list, a later approved Install/update can restore it. Review dependency removals in the native plan. For packages available only through pip, use the selected Science interpreter with `-m pip` and keep any pip requirements you need to reproduce. Prefer Conda packages for core compiled dependencies. Replacing a Conda-managed package with a pip wheel can make its records and payload disagree.
+
+For reproducibility you can save the output of `micromamba list -r "<selected-micromamba-root>" -n science --explicit` as a separate platform-specific snapshot. The installer's normal Update follows the active requests and the native solver.
 
 ## Migration rules
+
+RC7 transfers ordinary requests to `packages.txt` before trimming the technical JSON. If the operation is repeated, the already published package list remains authoritative. Old JSON and root-local copies are valid recovery inputs. Installed package names never substitute for the user's requested list.
 
 1. A valid active schema-v1 file is kept unless you explicitly accept a change. The installer can associate it with the selected root after reviewing the origin.
 2. Prior configuration can be recovered from the installer folder or the root's support location. Ubuntu checks `<root>/share/scientific-python/science-release.json`. Windows checks `<root>\science-release.json`. A legacy Windows JSON without a package list needs its matching `science-release.ps1`. The installer reads supported literal requests without executing that legacy file.

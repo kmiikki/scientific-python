@@ -7,7 +7,7 @@ version="$(/usr/bin/python3 -EsB "$MANAGER" release-version)" || exit 1
 header="Scientific Python $version (Ubuntu LTS)"
 while true; do
     printf '\n%s\n%s\n\n' "$header" "${header//?/=}"
-    printf '1  Install/update Scientific Python\nO  Configure optional packages and install/update\n2  Remove Spyder settings\n3  Remove Science environment\n4  Remove Micromamba installed by Scientific Python\n5  Total Remove – delete selected Micromamba directory and all contents\nI  Info\nD  Diagnostics\nR  Review or recover an interrupted installation\nV  Validation (full runtime and payload checks)\nG  Graphical validation\nU  USB Camera Test (optional)\nC  Package configuration location\nQ  Quit\n'
+    printf '1  Install/update Scientific Python\nO  Configure optional packages and install/update\n2  Remove Spyder settings\n3  Remove Science environment\n4  Remove Micromamba installed by Scientific Python\n5  Total Remove – delete selected Micromamba directory and all contents\nI  Info\nD  Diagnostics\nR  Review or recover an interrupted installation\nV  Validation (full runtime and payload checks)\nG  Graphical validation\nU  USB Camera Test (optional)\nC  Configure scientific packages\nQ  Quit\n'
     read -r -p 'Selection: ' choice || exit 0
     case "$choice" in
         1) script=01-install-science.sh ;;

@@ -1,14 +1,135 @@
 ﻿# Native package management and state for the selected Windows Science prefix.
+function New-ScienceBlockingIssue {
+    param([string]$Path,[string]$Purpose,[string]$Code,[string]$Problem,[string]$Action,[switch]$Access)
+    $owner=$null;$permissions=$null;$expected=$null
+    if($Access){
+        $expected='The current user needs the access required for this operation under the existing Windows ACL.'
+        try{
+            $acl=Get-Acl -LiteralPath $Path -ErrorAction Stop
+            $owner=$acl.Owner
+            $permissions=@($acl.Access | ForEach-Object {"$($_.IdentityReference) $($_.AccessControlType) $($_.FileSystemRights)"})
+        }catch{}
+    }
+    return [pscustomobject]@{path=[IO.Path]::GetFullPath($Path);purpose=$Purpose;code=$Code;problem=$Problem;
+        action=$Action;owner=$owner;permissions=$permissions;expected_permissions=$expected;
+        repair_reason='The installer could not safely resolve this condition.';modified=$false}
+}
+
+function Throw-SciencePreflight {
+    param([object[]]$Issues)
+    $errorRecord=[InvalidOperationException]::new((@($Issues | ForEach-Object {"$($_.problem) ($($_.path))"}) -join '; '))
+    $errorRecord.Data['ScienceIssues']=$Issues
+    throw $errorRecord
+}
+
+function Write-SciencePreflightFailure {
+    param([Exception]$Failure,[string]$Operation='UPDATE')
+    $issues=$Failure.Data['ScienceIssues']
+    if(-not $issues){return $false}
+    $preTransaction=$Operation -eq 'UPDATE' -and -not $Failure.Data['ScienceNativeStarted']
+    Write-Host "`n$Operation BLOCKED"
+    Write-Host ('=' * 60)
+    Write-Host "`nBlocking issues: $($issues.Count)"
+    $index=0
+    foreach($issue in $issues){
+        $index++
+        Write-Host "`n[$index/$($issues.Count)] $($issue.purpose)"
+        Write-Host ('-' * 60)
+        Write-Host "Path:`n  $($issue.path)`n`nProblem:`n  $($issue.problem)"
+        if($issue.owner){Write-Host "Current owner: $($issue.owner)"}
+        if($issue.permissions){Write-Host ('Current permissions: '+($issue.permissions -join '; '))}
+        if($issue.expected_permissions){Write-Host "Expected access: $($issue.expected_permissions)"}
+        Write-Host "`nAutomatic repair: No change made.`n  $($issue.repair_reason)"
+        Write-Host "`nRequired action:`n  $($issue.action)`n`nFile modified: No"
+    }
+    Write-Host ('=' * 60)
+    if($preTransaction){
+        Write-Host "Package transaction: NOT STARTED`nExisting environment: PRESERVED"
+    }
+    try{
+        $folder=Join-Path $env:LOCALAPPDATA 'ScientificPython/logs'
+        Assert-ScienceTransactionPath $folder
+        $null=[IO.Directory]::CreateDirectory($folder)
+        $report=Join-Path $folder ([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')+'.preflight.json')
+        $value=@{operation=$Operation;status='BLOCKED';issues=@($issues)}
+        if($preTransaction){$value.package_transaction='NOT STARTED';$value.existing_environment='PRESERVED'}
+        Write-ScienceTransactionJson $report $value
+        Write-Host "`nLocal diagnostic report:`n  $report"
+    }catch{Write-Host "`nCould not save the local diagnostic report: $($_.Exception.Message)"}
+    Write-Host ('=' * 60)
+    return $true
+}
+
 function Assert-ScienceTransactionPath {
-    param([string]$Path)
-    $cursor=[IO.Path]::GetFullPath($Path)
-    while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            $item=Get-Item -LiteralPath $cursor -Force
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw "Redirected installer path: $Path"}
+    param([string]$Path,[string]$Purpose='Installer path')
+    $absolute=[IO.Path]::GetFullPath($Path)
+    $paths=[Collections.Generic.Stack[string]]::new()
+    $cursor=$absolute
+    while($cursor){
+        $paths.Push($cursor)
+        $cursor=[IO.Path]::GetDirectoryName($cursor)
+    }
+    foreach($cursor in $paths){
+        if(-not (Test-Path -LiteralPath $cursor)){return}
+        $item=Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){
+            Throw-SciencePreflight (New-ScienceBlockingIssue $cursor $Purpose 'redirected_path' 'Redirected installer path or reparse point.' 'Select the original local path. Use menu D to review the selected installation.')
         }
-        $next=Split-Path -Parent $cursor
-        if ($next -eq $cursor) {break};$cursor=$next
+        if($cursor -ine $absolute -and -not $item.PSIsContainer){
+            Throw-SciencePreflight (New-ScienceBlockingIssue $cursor $Purpose 'wrong_file_type' 'A path component must be a directory.' 'Use menu D to verify the selected path. Keep the existing file.')
+        }
+    }
+}
+
+function Assert-ScienceUpdatePaths {
+    param($Layout,[string]$Configuration=(Get-ScienceConfigurationPath))
+    $resources=@(
+        @{path=$Layout.Root;purpose='Micromamba root';directory=$true},
+        @{path=$Layout.Pkgs;purpose='Micromamba package cache';directory=$true},
+        @{path=$Layout.Envs;purpose='Micromamba environments directory';directory=$true},
+        @{path=$Layout.Tmp;purpose='Micromamba temporary directory';directory=$true},
+        @{path=$Layout.Bin;purpose='Micromamba executables directory';directory=$true},
+        @{path=$Layout.Science;purpose='Science environment';directory=$true},
+        @{path=$Layout.State;purpose='Installer preparation state';directory=$false},
+        @{path=$Layout.Micromamba;purpose='Micromamba executable';directory=$false},
+        @{path=(Join-Path $Layout.Root '.science-update.lock');purpose='Installer lock';directory=$false},
+        @{path=$Configuration;purpose='Installer package settings';directory=$false},
+        @{path=(Get-SciencePackageListPath $Configuration);purpose='Editable package list';directory=$false}
+    )
+    $issues=@()
+    foreach($resource in $resources){
+        if(-not $resource.path){continue}
+        try{
+            Assert-ScienceTransactionPath $resource.path $resource.purpose
+            if(Test-Path -LiteralPath $resource.path){
+                $item=Get-Item -LiteralPath $resource.path -Force -ErrorAction Stop
+                if([bool]$item.PSIsContainer -ne $resource.directory){
+                    $type=if($resource.directory){'directory'}else{'file'}
+                    $issues+=New-ScienceBlockingIssue $resource.path $resource.purpose 'wrong_file_type' "Expected a $type." 'Verify the original resource using menu D. Keep the existing entry.'
+                }
+            }
+        }catch{
+            if($_.Exception.Data['ScienceIssues']){$issues+=@($_.Exception.Data['ScienceIssues'])}
+            else{$issues+=New-ScienceBlockingIssue $resource.path $resource.purpose 'inaccessible_path' $_.Exception.Message 'Review access to the selected resource and retry.' -Access}
+        }
+    }
+    if($issues.Count){
+        Throw-SciencePreflight @($issues | Group-Object path,code | ForEach-Object {$_.Group[0]})
+    }
+}
+
+function Open-ScienceInstallerLock {
+    param([string]$Path,[IO.FileMode]$Mode=[IO.FileMode]::OpenOrCreate)
+    Assert-ScienceTransactionPath $Path 'Installer lock'
+    try{return [IO.File]::Open($Path,$Mode,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
+    catch{
+        $cause=$_.Exception.GetBaseException()
+        $active=($cause.HResult -band 0xffff) -in @(32,33)
+        $action=if($active){'Wait for the other installer to finish and retry. Leave its lock file in place.'}
+                else{'Review access to this lock and its directory using menu D. Keep the existing file.'}
+        $code=if($active){'installer_lock_active'}else{'installer_lock_open_failed'}
+        $problem=if($active){'The installer lock is already held.'}else{$cause.Message}
+        Throw-SciencePreflight (New-ScienceBlockingIssue $Path 'Installer lock' $code $problem $action -Access:(-not $active))
     }
 }
 function Get-ScienceTextDigest {
@@ -25,11 +146,15 @@ function Write-ScienceTransactionJson {
 
 function Get-SciencePreparedInstallationState {
     param($Layout)
-    Assert-ScienceRegularPath $Layout.State
-    $state=Read-ScienceJson $Layout.State
+    Assert-ScienceTransactionPath $Layout.State 'Installer preparation state'
+    try{$state=Read-ScienceJson $Layout.State}
+    catch{
+        Throw-SciencePreflight (New-ScienceBlockingIssue $Layout.State 'Installer preparation state' 'invalid_state' $_.Exception.Message 'Use menu D or run Windows preparation for the original layout.')
+    }
     if(-not $state.user_sid -or $state.user_sid -cne $Layout.Sid -or $state.layout_mode -cne $Layout.Mode -or
         $state.root -ine $Layout.Root -or $state.micromamba -ine $Layout.Micromamba){
-        throw 'The preparation state does not identify this user, layout and Micromamba root.'
+        Throw-SciencePreflight (New-ScienceBlockingIssue $Layout.State 'Installer preparation state' 'state_scope' 'The preparation state does not identify this user, layout and Micromamba root.' 'Select the original prepared layout or run Windows preparation from menu 1.')
+
     }
     return $state
 }
@@ -388,10 +513,12 @@ function Assert-ScienceOwnedPrefix {
         $ownership=Read-ScienceJson $marker
         if($State.science_owner_id -cnotmatch '^[0-9a-f]{32}$' -or $ownership.id -cne $State.science_owner_id -or
             $ownership.sid -cne $Layout.Sid -or $ownership.prefix -ine $Layout.Science){
-            throw 'The selected Science prefix lacks matching environment ownership evidence.'
+            Throw-SciencePreflight (New-ScienceBlockingIssue $marker 'Science environment ownership marker' 'ownership_mismatch' 'The selected Science prefix lacks verified ownership. Matching environment ownership evidence is required.' 'Use menu R to review recovery for this environment.')
+
         }
         if($State.science_prefix_identity -and $State.science_prefix_identity -cne (Get-SciencePrefixIdentity $Layout)){
-            throw 'The selected Science directory has changed identity.'
+            Throw-SciencePreflight (New-ScienceBlockingIssue $Layout.Science 'Science environment' 'prefix_changed' 'The selected Science directory has changed identity.' 'Use menu R to review recovery for this environment.')
+
         }
         return
     }
@@ -399,7 +526,7 @@ function Assert-ScienceOwnedPrefix {
         $State.science_prefix_identity -cmatch '^[a-f0-9]{8}:[a-f0-9]{16}$' -and
         $State.science_prefix_identity -ceq (Get-SciencePrefixIdentity $Layout)){return}
     if(Test-ScienceLegacyEmptyPrefix $Layout $State){return}
-    throw 'The selected Science prefix lacks matching environment ownership evidence.'
+    Throw-SciencePreflight (New-ScienceBlockingIssue $marker 'Science environment ownership marker' 'ownership_missing' 'The selected Science prefix lacks verified ownership. Matching environment ownership evidence is required.' 'Use menu R to review recovery for this environment.')
 }
 
 function Get-ScienceRecoveryStatus {
@@ -505,9 +632,7 @@ function Invoke-ScienceFinalization {
 function Invoke-ScienceEnvironmentSync {
     param($Layout,[string[]]$Packages,[switch]$Repair,[switch]$RemovePyTorch,[switch]$FinalizeOnly,[scriptblock]$AfterSync)
     if(-not (Test-ScienceInteractiveConfiguration)){throw 'Package management requires an interactive console.'}
-    foreach($path in @($Layout.Root,$Layout.Pkgs,$Layout.Tmp,$Layout.Science,$Layout.Micromamba)){
-        Assert-ScienceTransactionPath $path
-    }
+    Assert-ScienceUpdatePaths $Layout
     if([IO.Path]::GetFullPath($Layout.Science) -ine [IO.Path]::GetFullPath((Join-Path $Layout.Root 'envs/science'))){
         throw 'Unexpected Science prefix.'
     }
@@ -516,6 +641,8 @@ function Invoke-ScienceEnvironmentSync {
     Assert-ScienceRegularPath $configPath
     $configOriginal=[IO.File]::ReadAllBytes($configPath)
     $configHash=Get-ScienceFileSha256 $configPath
+    $packageList=Get-SciencePackageListPath $configPath
+    $listHash=if([IO.File]::Exists($packageList)){Get-ScienceFileSha256 $packageList}
     $configuration=Get-ScienceEffectiveRelease
     if(($Packages -join "`n") -cne ($configuration.ScientificPackages -join "`n")){
         throw 'The requested packages differ from the active configuration.'
@@ -525,14 +652,14 @@ function Invoke-ScienceEnvironmentSync {
         throw 'Unverified Micromamba executable.'
     }
     $lock=Join-Path $Layout.Root '.science-update.lock'
-    Assert-ScienceTransactionPath $lock
-    $lease=[IO.File]::Open($lock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lease=Open-ScienceInstallerLock $lock
     $fallback=$null
+    $nativeStarted=$false
     try {
         $state=Get-SciencePreparedInstallationState $Layout
         $status=Get-ScienceRecoveryStatus $Layout $state
         switch($status){
-            'unmanaged' {throw 'The selected Science prefix lacks verified ownership. It was preserved.'}
+            'unmanaged' {Assert-ScienceOwnedPrefix $Layout $state; throw 'The selected Science prefix lacks verified ownership. It was preserved.'}
             'legacy-incomplete' {throw 'An incomplete 0.9.3 installation was found. Use menu R to review recovery.'}
             'interrupted-create' {throw 'An interrupted fresh installation was found. Use menu R before creating it again.'}
             'corrupt' {throw 'The package database cannot be read. Use Diagnostics and preserve any needed files before an explicit rebuild.'}
@@ -664,7 +791,16 @@ function Invoke-ScienceEnvironmentSync {
             }
         }
 
-        if((Get-ScienceFileSha256 $configPath) -cne $configHash){throw 'Package configuration changed during planning. Retry.'}
+        Assert-ScienceTransactionPath $packageList 'Editable package list'
+        $currentListHash=if([IO.File]::Exists($packageList)){Get-ScienceFileSha256 $packageList}
+        $changedIssues=@()
+        if((Get-ScienceFileSha256 $configPath) -cne $configHash){
+            $changedIssues+=New-ScienceBlockingIssue $configPath 'Installer package settings' 'configuration_changed' 'Package settings changed during planning.' 'Review the current requests and run Update again.'
+        }
+        if($currentListHash -cne $listHash){
+            $changedIssues+=New-ScienceBlockingIssue $packageList 'Editable package list' 'configuration_changed' 'The package list changed during planning.' 'Review the current requests in menu C and run Update again.'
+        }
+        if($changedIssues.Count){Throw-SciencePreflight $changedIssues}
         $historyBefore=Get-ScienceHistoryStamp $Layout
         $priorOperation=$state.native_operation
         $phase=if($existing){'update'}else{'create'}
@@ -674,6 +810,7 @@ function Invoke-ScienceEnvironmentSync {
             if($existing -and -not $RemovePyTorch){$guard=Start-ScienceGtkGuard $Layout $before}
             $start=[Diagnostics.Stopwatch]::StartNew()
             Write-Host 'Opening the native Science package plan. Review the plan and answer the package manager when prompted.'
+            $nativeStarted=$true
             $result=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request -Console
             Write-Host ('Package manager elapsed: {0:n1} seconds' -f $start.Elapsed.TotalSeconds)
         } finally {
@@ -736,6 +873,9 @@ function Invoke-ScienceEnvironmentSync {
         }
         if(-not $cuda -or $cuda.NativeArch){Remove-ScienceCudaTool $Layout}
         return $true
+    } catch {
+        if($nativeStarted){$_.Exception.Data['ScienceNativeStarted']=$true}
+        throw
     } finally {
         try {
             if($fallback -and $fallback.Tool){Remove-ScienceCudaToolTree (Join-Path $fallback.Tool 'work')}

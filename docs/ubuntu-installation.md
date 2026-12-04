@@ -33,7 +33,7 @@ Launch **Scientific Python - Spyder** from the application menu or run `science-
 
 ## Configuration and maintenance
 
-- **C — Package configuration location** prints the active JSON path. It usually resides at `~/.config/scientific-python/science-release.json`. [Editing requests and manual package management](configuration.md)
+- **C — Configure scientific packages** shows or opens the editable list, usually `~/.config/scientific-python/packages.txt`. [Editing requests and manual package management](configuration.md)
 - **I — Info** shows the detected setup. **D — Diagnostics** reports the installation state and OpenCV OpenCL support. **V — Validation** reports package and payload progress, runs scientific checks and opens a private automated Spyder window when a desktop is available. Ctrl+C preserves partial results in `<root>/science-validation.json`. **G — Graphical validation** records your observations from a desktop terminal. [Testing and acceptance](testing.md)
 - Use **R — Review or recover an interrupted installation** or **Diagnostics** first after an interruption. Preserve old logs and backups while deciding how to proceed. [Recovery](package-recovery.md)
 - **U — USB Camera Test (optional)** uses V4L2. Cameras are optional for installation. [Camera selection and preview](camera-testing.md)

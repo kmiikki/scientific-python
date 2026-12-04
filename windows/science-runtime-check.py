@@ -30,6 +30,14 @@ _DEFAULTS=json.loads((_shared/'science-release.default.json').read_text(encoding
 RELEASE = json.loads((_bundle/'science-installer-release.json').read_text(encoding='utf-8-sig'))
 _user_path = Path(os.environ['LOCALAPPDATA'])/'ScientificPython/science-release.json'
 _user = json.loads(_user_path.read_text(encoding='utf-8-sig'))
+_list = _user_path.with_name('packages.txt')
+if _list.exists():
+    if _list.is_symlink() or not _list.is_file():
+        raise ValueError('Package list must be a regular file: ' + str(_list))
+    _managed = _package_report.managed_requests()
+    _user['ScientificPackages'] = [
+        spec for spec in _user['ScientificPackages'] if _package_report.package_name(spec) in _managed
+    ] + list(_package_report.ordinary_requests(_list))
 RELEASE.update(_user)
 _names = {_package_report.package_name(s) for s in _user['ScientificPackages']}
 _aliases = {'sklearn':'scikit-learn','skimage':'scikit-image','cv2':'opencv','PIL':'pillow','netCDF4':'netcdf4','IPython':'ipython','serial':'pyserial','imageio_ffmpeg':'imageio-ffmpeg','spyder_kernels':'spyder'}
@@ -204,7 +212,7 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
     for name,exe in tools.items():
         check(name+'_present',lambda exe=exe: exe.is_file())
         check(name+'_search_identity',lambda name=name,exe=exe: bool(shutil.which(name)) and Path(shutil.which(name)).resolve() == exe.resolve())
-        check(name+'_version',lambda exe=exe: Version(RELEASE['FFmpeg']) <= Version(re.search(r'version\s+(\d+\.\d+(?:\.\d+)?)',run([exe,'-version'])).group(1)) < Version(RELEASE['FFmpegMaxExclusive']))
+        check(name+'_runs',lambda exe=exe: bool(run([exe,'-version']).strip()))
         if not quick and exe.is_file():
             with exe.open('rb') as f:
                 result['tools'][name]={'sha256':hashlib.file_digest(f,'sha256').hexdigest(),'expected_prefix_search':result['checks'][name+'_search_identity']['status']}

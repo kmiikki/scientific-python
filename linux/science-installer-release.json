@@ -9,8 +9,8 @@
   "Spyder": "6.1.8",
   "OpenCV": "5.1.0",
   "OpenCVMaxExclusive": "6",
-  "FFmpeg": "9.0.2",
+  "FFmpeg": "9.0",
   "FFmpegMaxExclusive": "10",
   "ArrowVariant": "cpu",
-  "FFmpegMinimum": "9.0.2"
+  "FFmpegMinimum": "9.0"
 }

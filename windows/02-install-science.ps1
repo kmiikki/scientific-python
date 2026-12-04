@@ -23,7 +23,7 @@ $env:SPYDER_DEBUG = $null
 $env:SPYDER_DEBUG_FILE = $null
 
 
-. (Join-Path $PSScriptRoot 'science-release.ps1')
+. (Join-Path $PSScriptRoot 'science-release.ps1') -PolicyOnly
 $MicromambaRelease = $ScienceRelease.MicromambaRelease
 $MicromambaVersion = $ScienceRelease.MicromambaVersion
 $PythonSpec = $ScienceRelease.Python
@@ -40,7 +40,8 @@ if (-not (Test-Path -LiteralPath $common -PathType Leaf)) {
 . (Join-Path $PSScriptRoot 'science-opencl-migration.ps1')
 
 function Stop-Install {
-    param([string]$Message)
+    param([string]$Message,[Exception]$Failure)
+    if($Failure -and (Write-SciencePreflightFailure $Failure)){exit 1}
 
     Write-Host ''
     Write-Host "ERROR: $Message" -ForegroundColor Red
@@ -378,7 +379,7 @@ try {
     }
 }
 catch {
-    Stop-Install $_.Exception.Message
+    Stop-Install $_.Exception.Message $_.Exception
 }
 
 $finalize = {
@@ -391,16 +392,18 @@ if ($FinalizeOnly) {
         $null = Invoke-ScienceEnvironmentSync -Layout $layout -Packages $packages -FinalizeOnly -AfterSync $finalize
         Write-Host 'Scientific Python installation finalization completed.'
         exit 0
-    } catch { Stop-Install $_.Exception.Message }
+    } catch { Stop-Install $_.Exception.Message $_.Exception }
 }
 
 try {
     $interactive=Test-ScienceInteractiveConfiguration
     $configReview=@{}
     if($interactive){$configReview.UseExistingReviewer={param($prompt) Read-Host $prompt}}
+    Assert-ScienceUpdatePaths $layout
     $null=Initialize-ScienceConfiguration -Root $layout.Root @configReview
+    $null=Initialize-SciencePackageList
     if(-not $SkipReleaseDefaultOffer -and -not $Repair -and -not $RemovePyTorch){
-        $null=Update-ScienceReleasePackages -Interactive $interactive
+        $null=Update-ScienceReleasePackages -Interactive $interactive -ManagedOnly
     }
     if(-not $PyTorchSelectionReviewed -and -not $Repair -and -not $RemovePyTorch -and $interactive -and -not (Test-Path -LiteralPath $layout.Science)){
         if(-not (Select-ScienceOptionalPackages -Fresh)){exit 0}
@@ -408,12 +411,13 @@ try {
     $script:ScienceRelease=Get-ScienceEffectiveRelease
     Assert-ScienceWorkflowConfiguration $script:ScienceRelease
     $packages=@(Get-SciencePackageSpecs)
-    Write-Host ('Package configuration: ' + (Get-ScienceConfigurationPath))
+    Write-Host ('Package list: ' + (Get-SciencePackageListPath))
     Write-Host ('Validated requests: ' + $packages.Count)
 } catch {
     # Migration failures must not launch probes in an existing environment.
-    Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red
-    exit 1
+    if($_.Exception.Data['ScienceIssues']){Stop-Install $_.Exception.Message $_.Exception}
+    try{Throw-SciencePreflight (New-ScienceBlockingIssue (Get-SciencePackageListPath) 'Package requests' 'invalid_configuration' $_.Exception.Message 'Review the package list in menu C or restore the original settings.')}
+    catch{Stop-Install $_.Exception.Message $_.Exception}
 }
 
 Write-Host ''
@@ -431,13 +435,13 @@ if (-not (Test-Path -LiteralPath $layout.Root -PathType Container)) {
 }
 
 try { $null=Get-SciencePreparedInstallationState $layout }
-catch { Stop-Install $_.Exception.Message }
+catch { Stop-Install $_.Exception.Message $_.Exception }
 
 Write-Host 'Checking write access...'
 Write-Host ''
 
 foreach ($dir in @($layout.Bin, $layout.Pkgs, $layout.Envs, $layout.Tmp)) {
-    try {Assert-ScienceTransactionPath $dir} catch {Stop-Install $_.Exception.Message}
+    try {Assert-ScienceTransactionPath $dir} catch {Stop-Install $_.Exception.Message $_.Exception}
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
         try {
             New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null
@@ -533,7 +537,7 @@ try {
             Write-ScienceTransactionJson $layout.State $state
         }
     }
-} catch {Stop-Install $_.Exception.Message}
+} catch {Stop-Install $_.Exception.Message $_.Exception}
 finally {if([IO.File]::Exists($tempExe)){[IO.File]::Delete($tempExe)}}
 
 $actualVersion = (& $layout.Micromamba --version | Out-String).Trim()
@@ -546,7 +550,7 @@ Add-UserPathEntry -Entry $layout.Bin
 try {
     $completed=Invoke-ScienceEnvironmentSync -Layout $layout -Packages $packages -Repair:$Repair -RemovePyTorch:$RemovePyTorch -AfterSync $finalize
     if(-not $completed){exit 20}
-} catch {Stop-Install $_.Exception.Message}
+} catch {Stop-Install $_.Exception.Message $_.Exception}
 
 Write-Host ''
 Write-ScienceInstallerHeading $ScienceRelease.InstallerVersion

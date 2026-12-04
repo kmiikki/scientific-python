@@ -37,7 +37,7 @@ try {
         $names=@($value.ScientificPackages|ForEach-Object {Get-ScienceSpecName $_})
         foreach($n in @('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2')){Assert-True ($names -ccontains $n)}
         foreach($n in @('pytorch','torchvision','lightgbm','pingouin','simplecv')){Assert-True ($names -cnotcontains $n)}
-        Assert-True ($value.ScientificPackages -ccontains "ffmpeg[version='>=9.0.1,<10',build='gpl*']")
+        Assert-True ($value.ScientificPackages -ccontains "ffmpeg[version='>=9.0,<10',build='gpl*']")
     }
     Test-Case 'windows-linux-scientific-selection-equivalence' {
         $common=Read-ScienceJson (Join-Path (Get-ScienceSharedDirectory) 'science-release.default.json')
@@ -285,7 +285,7 @@ try {
             $release=Get-ScienceEffectiveRelease
             $ubuntu=Get-Content -LiteralPath (Join-Path $root 'linux/science-installer-release.json') -Raw | ConvertFrom-Json
             Assert-True ($release.InstallerVersion -ceq '0.9.4' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
-            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 3)
+            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 4)
             Assert-True ($release.ScientificPackages -ccontains 'pytorch=*=cpu*')
             Assert-True ((Hash-File $path) -eq $before)
         } finally {$env:LOCALAPPDATA=$previousLocal}

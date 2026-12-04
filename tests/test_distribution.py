@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,28 @@ def load(name, path):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_candidate_audit_rejects_stale_label_and_wrong_heading(self):
+        auditor = load('distribution_audit', ROOT / 'tools/audit_release.py')
+        self.assertEqual(auditor.candidate_documentation(ROOT), [])
+        paths = ('README.md', 'docs/testing.md', 'docs/release-checklist.md', 'CHANGELOG.md',
+                 'linux/science-installer-release.json', 'windows/science-installer-release.json')
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            for relative in paths:
+                target = project / relative
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes((ROOT / relative).read_bytes())
+            readme = project / 'README.md'
+            current = readme.read_text()
+            previous = re.sub(r'RC[1-9]\d* development candidate', 'RC999 development candidate', current)
+            readme.write_text(re.sub(r'#\d+-rc\d+-verification', '#094-rc1-verification', previous))
+            errors = auditor.candidate_documentation(project)
+            self.assertIn('README candidate must match the latest testing section', errors)
+            self.assertIn('README Current results must link to the current testing heading', errors)
+            readme.write_text(re.sub(r'#\d+-rc\d+-verification', '#missing', current))
+            self.assertEqual(auditor.candidate_documentation(project),
+                             ['README Current results must link to the current testing heading'])
+
     def test_graphical_validation_with_no_terminal_records_only_skips(self):
         graphical = load('science_graphical', ROOT / 'shared/science_graphical.py')
         with tempfile.TemporaryDirectory() as directory:

@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
 Assert-ScienceBundle $PSScriptRoot
 . (Join-Path $PSScriptRoot 'science-common.ps1')
-. (Join-Path $PSScriptRoot 'science-release.ps1')
+. (Join-Path $PSScriptRoot 'science-release.ps1') -PolicyOnly
 . (Join-Path $PSScriptRoot 'science-update.ps1')
 . (Join-Path $PSScriptRoot 'science-root-removal.ps1')
 
@@ -43,7 +43,7 @@ function Move-ScienceIncompleteLegacyPrefix {
     }
     $leasePath = Join-Path $Layout.Root '.science-update.lock'
     Assert-ScienceTransactionPath $leasePath
-    $lease = [IO.File]::Open($leasePath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $lease = (Open-ScienceInstallerLock $leasePath)
     try {
         $current = Get-SciencePreparedInstallationState $Layout
         if ($current.approved_transaction -cne $State.approved_transaction -or
@@ -129,7 +129,7 @@ try {
                 (Read-Host 'Remove the listed legacy work directories? [y/N]').Trim() -match '^(?i:y|yes)$') {
                 $leasePath = Join-Path $layout.Root '.science-update.lock'
                 Assert-ScienceTransactionPath $leasePath
-                $lease = [IO.File]::Open($leasePath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                $lease = (Open-ScienceInstallerLock $leasePath)
                 try {
                     $state = Get-SciencePreparedInstallationState $layout
                     if ((Get-ScienceRecoveryStatus $layout $state) -cne 'managed' -or
@@ -144,6 +144,7 @@ try {
         }
     }
 } catch {
+    if(Write-SciencePreflightFailure $_.Exception 'RECOVERY'){exit 1}
     Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 }

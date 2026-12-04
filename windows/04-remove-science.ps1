@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $common -PathType Leaf)) {
     exit 1
 }
 . $common
-. (Join-Path $PSScriptRoot 'science-release.ps1')
+. (Join-Path $PSScriptRoot 'science-release.ps1') -PolicyOnly
 . (Join-Path $PSScriptRoot 'science-update.ps1')
 
 . (Join-Path $PSScriptRoot 'science-root-removal.ps1')
@@ -60,7 +60,7 @@ try {
 
     $lockPath = Join-Path $layout.Root '.science-update.lock'
     Assert-ScienceTransactionPath $lockPath
-    $lease = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $lease = (Open-ScienceInstallerLock $lockPath)
     try {
         $state = Get-SciencePreparedInstallationState $layout
         Assert-ScienceOwnedPrefix $layout $state
@@ -81,6 +81,7 @@ try {
     Write-Host 'The Science environment was removed.' -ForegroundColor Green
     exit 0
 } catch {
+    if(Write-SciencePreflightFailure $_.Exception 'REMOVE'){exit 1}
     Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 }

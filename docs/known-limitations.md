@@ -10,7 +10,7 @@ The qualified Windows OpenCV 5.1 Qt6 build has OpenCL compiled out. Availability
 
 Micromamba 2.10.0 can report a shortcut unlink warning on Ubuntu when the Spyder package post-link has moved its own descriptor to `Menu/spyder-menu.json.bak`. GNOME and XDG Desktop integration is installed separately using the existing Scientific Python launchers. Use Diagnostics and the native exit status to assess an Update. [Micromamba unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp)
 
-The current installer lock requires a regular file owned by the installer user and protected from group and other writes. Niobium's older lock exposed a permissions warning during RC6 testing. The desktop test used a private mode-0600 lock while keeping the existing installation and lock intact. Review the existing lock's ownership, permissions and active users if Validation stops before inventory. Visual G checks still require an operator's decision. [RC6 native verification](testing.md#094-rc6-verification)
+RC7 normalizes an attributable 0664 Ubuntu installer lock in place after acquiring it. An active or unsafe lock blocks the operation and identifies the local path and recovery steps. The existing Niobium lock is reserved for the user's normal Update acceptance run. Visual G checks still require an operator's decision. [RC7 verification and pending acceptance](testing.md#094-rc7-verification)
 
 ## Configuration and package management
 

@@ -1,4 +1,6 @@
 [
   "spyder=6.1.8",
-  "opencv[version='>=5.0.0,<6',build='qt6*']"
+  "opencv[version='>=5.0.0,<6',build='qt6*']",
+  "ffmpeg[version='>=9.0.1,<10',build='gpl*']",
+  "ffmpeg[version='>=9.0.2,<10',build='gpl*']"
 ]

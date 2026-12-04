@@ -1,5 +1,28 @@
 # Testing and acceptance
 
+## 0.9.4 RC7 verification
+
+RC7 starts from `eb8213f56c065fb9bdd922268fb6e0b161aaab9c`. With RC6, the user's ordinary **1 — Install/update** on Niobium identified the correct existing micromamba 2.10.0 root and then stopped at installer locking. The selected Science environment was ready and the package transaction never started. The existing lock was empty, user-owned, single-linked and unlocked, with mode 0664. Creation mode 0600 did not affect this existing inode. RC7 validates the path, file and attributable installer metadata, then uses the existing kernel lock and descriptor to normalize the old inode. A private ancestor directory protects the observed 0775 XDG root. The live root and lock are reserved for the user's acceptance run.
+
+### Metadata compatibility review
+
+| Artifact | Verified behavior and boundary |
+|---|---|
+| Ubuntu installer lock | The earlier lock implementation reused an empty POSIX file. RC7 recognizes the observed 0664 pattern on a verified installation. It preserves current safe locks and rejects active locks, foreign ownership, unknown content, links, unsafe directories and changed identities. |
+| Installer state and ownership | Key/value Ubuntu state supports legacy fields and optional later fields. Ownership still requires matching root, prefix, receipt and identity. Older completed-state fingerprints and the independently verified V3 migration remain supported. A receipt for an adopted environment confers no root deletion rights. |
+| Launcher receipt and context | Launcher guards check their scoped targets and identity. A group-writable historical launch-context diagnostic is not an ownership receipt and does not by itself block Update. Managed launcher path and redirection guards remain relevant. |
+| Package configuration | The existing schema and supported legacy readers retain channels and managed constraints. The first Update or menu C publishes ordinary requests to `packages.txt`; repeated initialization uses that file. Root-local recovery copies and legacy evidence remain readable. |
+| Transaction and recovery metadata | Older approvals, package history, recovery evidence and finalization state remain usable in their original roles. Obsolete work is retired only by the existing verified cleanup. Windows keeps its Home/Safe, state, marker, kernel lock and NTFS removal rules. |
+| Preflight and privacy | Independent path, metadata and lock problems are collected where safe. Local reports identify paths and remediation. Shareable Diagnostics omits local blocker details. Whole-root checks stay scoped to deletion. |
+
+### Development verification
+
+- The isolated native Update fixture starts with a populated Science prefix, independent sibling environment and an unlocked 0664 lock. It exercises the normal Update entry and a real Micromamba transaction with a local synthetic channel. A repeat Update passed without package changes. Package records and payload samples matched, and package history matched at the boundary before Micromamba ran. Separate cases cover unsafe types, foreign ownership, multiple links, active locks, unknown provenance, a replaced entry and a failed descriptor permission change.
+- Package tests cover ordinary custom constraints, prior omissions, comments and blank lines, managed requests and the explicit restore action. Validation checks effective requests and separately reports omitted defaults. Migrations to the new editable list do not issue native removal requests.
+- Compatibility fixtures cover stable post releases, new Qt6 and GPL builds, an older valid FFmpeg 9 build, and multiple compatible Linux CUDA 12.9 GCC/sysroot combinations. A Qt5 build and an incompatible compiler are still rejected. The native solver remains responsible for complete MatchSpec and dependency compatibility. [NVIDIA CUDA 12.9 compiler policy](https://docs.nvidia.com/cuda/archive/12.9.0/cuda-installation-guide-linux/index.html#host-compiler-support-policy)
+- The portable Python suite ran 184 tests, with 180 passing and four native-only or opt-in tests skipped. The source audit verifies consistent README, testing, changelog, archive and handoff references. An interactive Ubuntu C run opened the displayed path in a fixture editor and restored only the ordinary list. Portable PowerShell 7.6.6 tests passed for the Windows C menu, separate preflight blockers, all 73 configuration cases, launcher repair and the existing CPU/CUDA transaction logic. The NTFS whole-root deletion case requires a Windows test volume.
+- The remaining native acceptance includes the user's normal Niobium Update, the Windows RC7 installation/update and editor workflow, native selection of the revised CUDA toolchain range, and the outstanding Ubuntu and visual G cases. RC5 Windows and RC6 Ubuntu evidence remain historical.
+
 ## 0.9.4 RC6 verification
 
 RC6 starts from `2083b9713e999144bf7fcfffc1032cdfd2f4c3e9` and fixes Linux Validation startup. Iridium's RC5 **V** checked 597 of 597 packages and 98,354 SHA-256 digests in 10.3 seconds, with 25,479 unverified entries and zero differences. The runtime and desktop launch then hit Bash's `exec: --: invalid option`. Runtime failed, the desktop failure was reported as a skip, and the overall run failed after about 14.5 seconds. **G** returned to the menu with the same wrapper error.

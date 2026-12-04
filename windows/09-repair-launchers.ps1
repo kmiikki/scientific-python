@@ -49,7 +49,11 @@ $policy = Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.j
 $layout = if ($Mode -eq 'Auto') { Resolve-ExistingScienceLayout -Mode $Mode -Interactive } else { Get-ScienceLayoutByMode -Mode $Mode }
 if (-not $layout) { throw 'No Science environment was found in the selected layout.' }
 $paths = Get-ScientificPythonSpyderLauncherPaths -Layout $layout
-$signature = Get-ScienceLauncherRepairSignature $layout $paths $policy.MicromambaSha256
+try{$signature = Get-ScienceLauncherRepairSignature $layout $paths $policy.MicromambaSha256}
+catch{
+    if(Write-SciencePreflightFailure $_.Exception 'REPAIR'){exit 1}
+    throw
+}
 $summary = [ordered]@{
     mode = $layout.Mode
     prefix = $layout.Science
@@ -72,7 +76,11 @@ if ((Read-Host 'Create/repair these Spyder launchers? [y/N]').Trim() -notmatch '
 
 $lockPath = Join-Path $layout.Root '.science-update.lock'
 Assert-ScienceTransactionPath $lockPath
-$lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try{$lock = Open-ScienceInstallerLock $lockPath}
+catch{
+    if(Write-SciencePreflightFailure $_.Exception 'REPAIR'){exit 1}
+    throw
+}
 try {
     Assert-ScienceNotInUse $layout
     $paths = Get-ScientificPythonSpyderLauncherPaths -Layout $layout

@@ -173,14 +173,16 @@ class OptionalPackageTests(unittest.TestCase):
         recovered = config.initialize(BUNDLE, root=root)
         self.assertEqual(config.pytorch_backend(recovered['ScientificPackages']), 'cuda')
         self.assertTrue(self.menu('1')[0])
-        original = self.path.read_bytes()
+        original = config.effective(BUNDLE)
         with patch.object(manager, 'owned_science', return_value=True):
             result = self.run_install(root, ['n'], lambda *_: self.fail('Unexpected solver invocation'),
                                       preflight=RuntimeError('Reached update'))
             self.assertEqual(result[0], 1)
             self.assertIn('Reached update', result[2])
-        self.assertEqual(self.path.read_bytes(), original)
-        self.assertEqual(config.pytorch_backend(config.effective(BUNDLE)['ScientificPackages']), 'cpu')
+        active = config.effective(BUNDLE)
+        self.assertCountEqual(active['ScientificPackages'], original['ScientificPackages'])
+        self.assertEqual(active['Channels'], original['Channels'])
+        self.assertEqual(config.pytorch_backend(active['ScientificPackages']), 'cpu')
 
     def cuda_runner(self, virtual, solve=None, capabilities='12.0\n', driver=True):
         def runner(argv, env=None, **_):

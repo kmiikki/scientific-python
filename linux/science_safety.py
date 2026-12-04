@@ -16,6 +16,51 @@ class SafetyError(RuntimeError):
     pass
 
 
+def preflight_issue(path, purpose, code, problem, action, *, info=None, owner=None,
+                    permissions=None, repair_reason=None, modified=False):
+    return {'path': str(Path(path).absolute()), 'purpose': purpose, 'code': code,
+            'problem': problem, 'action': action,
+            'owner': None if info is None else f'UID {info.st_uid}',
+            'permissions': None if info is None else f'{stat.S_IMODE(info.st_mode):04o}',
+            'expected_owner': owner, 'expected_permissions': permissions,
+            'repair_reason': repair_reason or 'The installer could not safely resolve this condition.',
+            'modified': modified}
+
+
+class PreflightBlocked(SafetyError):
+    def __init__(self, *issues):
+        self.issues = list({(item['path'], item['code']): item for item in issues}.values())
+        self.code = self.issues[0]['code']
+        super().__init__('; '.join(f"{item['problem']} ({item['path']})" for item in self.issues))
+
+
+def checked_stat(path, purpose, *, missing=False, kind=None):
+    """Inspect an installer resource without following a redirected component."""
+    path = Path(path)
+    action = 'Select the original local path or use Diagnostics to verify this resource before retrying.'
+    if not path.is_absolute() or '..' in path.parts or any(ord(char) < 32 for char in str(path)):
+        raise PreflightBlocked(preflight_issue(path, purpose, 'invalid_path', 'Unsafe or ambiguous absolute path.', action))
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError as error:
+            if missing:
+                return None
+            raise PreflightBlocked(preflight_issue(part, purpose, 'missing_path', 'Required path is missing.', action)) from error
+        except OSError as error:
+            raise PreflightBlocked(preflight_issue(part, purpose, 'inaccessible_path',
+                f'Cannot inspect the path: {error.strerror}.', action)) from error
+        if stat.S_ISLNK(info.st_mode):
+            raise PreflightBlocked(preflight_issue(part, purpose, 'redirected_path',
+                'Path redirection refused: the installer path is symlinked.', action, info=info))
+        expected = kind if part == path else 'directory'
+        if ((expected == 'directory' and not stat.S_ISDIR(info.st_mode))
+                or (expected == 'file' and not stat.S_ISREG(info.st_mode))):
+            raise PreflightBlocked(preflight_issue(part, purpose, 'wrong_file_type',
+                f'Expected a regular {expected}.', action, info=info))
+    return info
+
+
 def plain_path(path, missing=False):
     path = Path(path)
     if not path.is_absolute() or '..' in path.parts or any(c in str(path) for c in '\r\n\t\0'):

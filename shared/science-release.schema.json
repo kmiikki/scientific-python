@@ -1,6 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Scientific Python user configuration",
+  "x-managed-requests": [
+    "python", "python_abi", "spyder", "spyder-kernels", "apache-arrow-proc",
+    "opencv", "libopencv", "py-opencv", "ffmpeg", "pytorch", "pytorch-cpu",
+    "pytorch-gpu", "cuda-version", "cuda-arch", "cuda-nvcc", "cuda-nvcc-tools",
+    "cuda-nvcc-dev_linux-64", "cuda-cudart-dev_linux-64", "cuda-cudart-static_linux-64"
+  ],
   "type": "object",
   "additionalProperties": false,
   "required": [

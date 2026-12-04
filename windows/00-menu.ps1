@@ -23,7 +23,8 @@ if (-not (Test-Path -LiteralPath $common -PathType Leaf)) {
     exit 1
 }
 . $common
-. (Join-Path $BaseDir 'science-release.ps1')
+. (Join-Path $BaseDir 'science-release.ps1') -PolicyOnly
+. (Join-Path $BaseDir 'science-update.ps1')
 
 function Get-MicromambaVersionText {
     param($Layout)
@@ -256,11 +257,11 @@ while ($true) {
     Write-Host '  G  Graphical validation'
     Write-Host '  U  USB Camera Test (optional)'
     Write-Host '  L  Repair Spyder launchers'
-    Write-Host '  C  Package configuration location'
+    Write-Host '  C  Configure scientific packages'
     Write-Host '  Q  Quit'
     Write-Host ''
 
-    Write-Host ('Package configuration: ' + (Get-ScienceConfigurationPath))
+    Write-Host ('Package list: ' + (Get-SciencePackageListPath))
     $choice = (Read-Host 'Selection').Trim()
 
     switch -Regex ($choice) {
@@ -288,11 +289,13 @@ while ($true) {
 
             try {
                 # Preserve uncertain legacy installations before preparation changes Windows settings.
+                Assert-ScienceUpdatePaths $layout
                 Show-ScienceNewRootConfiguration $layout
                 $interactive=Test-ScienceInteractiveConfiguration
                 $configReview=@{}
                 if($interactive){$configReview.UseExistingReviewer={param($prompt) Read-Host $prompt}}
                 $null=Initialize-ScienceConfiguration -Root $layout.Root @configReview
+                $null=Initialize-SciencePackageList
                 $fresh=-not (Test-Path -LiteralPath $layout.Science)
                 $reviewPyTorch=$optional -or ($fresh -and $interactive)
                 $removePyTorch=$false
@@ -301,7 +304,9 @@ while ($true) {
                     continue
                 }
             } catch {
-                Write-Host ('Migration stopped before Windows preparation: '+$_.Exception.Message) -ForegroundColor Red
+                if(-not (Write-SciencePreflightFailure $_.Exception)){
+                    Write-Host ('Migration stopped before Windows preparation: '+$_.Exception.Message) -ForegroundColor Red
+                }
                 Pause-Menu
                 continue
             }
@@ -413,8 +418,7 @@ while ($true) {
         }
 
         '^(?i:c)$' {
-            Write-Host (Get-ScienceConfigurationPath)
-            Pause-Menu
+            Show-SciencePackageListMenu
             continue
         }
 

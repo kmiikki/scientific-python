@@ -65,6 +65,112 @@ function Get-ScienceConfigurationPath {
     if (-not $env:LOCALAPPDATA) {throw 'LOCALAPPDATA is required for the persistent user configuration.'}
     return Join-Path $env:LOCALAPPDATA 'ScientificPython/science-release.json'
 }
+function Get-SciencePackageListPath {
+    param([string]$Path=(Get-ScienceConfigurationPath))
+    return Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Path))) 'packages.txt'
+}
+
+function Get-ScienceManagedRequests {
+    return (Read-ScienceJson (Join-Path (Get-ScienceSharedDirectory) 'science-release.schema.json')).'x-managed-requests'
+}
+
+function Join-SciencePackageList {
+    param($Value,[string]$Path)
+    $list=Get-SciencePackageListPath $Path
+    if(-not (Test-Path -LiteralPath $list)){return $Value}
+    Assert-ScienceRegularPath $list
+    $managed=@(Get-ScienceManagedRequests)
+    $specs=@($Value.ScientificPackages | Where-Object {$managed -ccontains (Get-ScienceSpecName $_)})
+    $number=0
+    foreach($line in [IO.File]::ReadAllLines($list,[Text.UTF8Encoding]::new($false,$true))){
+        $number++
+        $spec=$line.Trim()
+        if(-not $spec -or $spec.StartsWith('#')){continue}
+        try{
+            if($managed -ccontains (Get-ScienceSpecName $spec $Value.Channels)){
+                throw 'This request is managed by the installer. Use menu O for PyTorch.'
+            }
+        }catch{throw "${list}:${number}: $($_.Exception.Message)"}
+        $specs+=,$spec
+    }
+    return Assert-ScienceConfiguration ([pscustomobject]@{
+        SchemaVersion=1;Channels=@($Value.Channels);ScientificPackages=$specs})
+}
+
+function Get-SciencePackageListBytes {
+    param([string[]]$Requests)
+    $text=@(
+        '# One Conda package request per line. Blank lines and lines starting with # are ignored.',
+        '# Removing a line removes the request. Uninstall installed packages separately with Micromamba.'
+    )+@($Requests)
+    return [Text.UTF8Encoding]::new($false).GetBytes(($text -join "`n")+"`n")
+}
+
+function Initialize-SciencePackageList {
+    param([string]$Path=(Get-ScienceConfigurationPath))
+    $list=Get-SciencePackageListPath $Path
+    $original=$null
+    if(Test-Path -LiteralPath $Path){
+        Assert-ScienceRegularPath $Path
+        $original=[IO.File]::ReadAllBytes($Path)
+        $value=Convert-ScienceLegacyConfiguration (Read-ScienceJson $Path) (Join-Path (Split-Path -Parent $Path) 'science-release.ps1')
+        if([Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -cne [Convert]::ToBase64String($original)){
+            throw 'Package configuration changed during migration. Retry.'
+        }
+    }else{$value=Get-ScienceDefaultConfiguration}
+    $managed=@(Get-ScienceManagedRequests)
+    $ordinary=@($value.ScientificPackages | Where-Object {$managed -cnotcontains (Get-ScienceSpecName $_)})
+    if(-not (Test-Path -LiteralPath $list)){
+        Set-ScienceConfigBytes -Path $list -Bytes (Get-SciencePackageListBytes $ordinary) -CreateOnly
+    }
+    $effective=Join-SciencePackageList $value $Path
+    if($null -ne $original -and $ordinary.Count){
+        $value.ScientificPackages=@($value.ScientificPackages | Where-Object {$managed -ccontains (Get-ScienceSpecName $_)})
+        Assert-ScienceWorkflowConfiguration $value
+        $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($value | ConvertTo-Json -Depth 32)+"`n")
+        Set-ScienceConfigBytes -Path $Path -Bytes $bytes -ExpectedBytes $original
+    }
+    return $effective
+}
+
+function Show-SciencePackageListMenu {
+    $path=Get-ScienceConfigurationPath
+    $list=Get-SciencePackageListPath $path
+    Write-Host "Package list: $list"
+    Write-Host 'Add or remove one Conda request per line, then choose Install/update.'
+    Write-Host 'Removing a request preserves any installed package. Use menu O for PyTorch.'
+    if(-not (Test-ScienceInteractiveConfiguration)){return}
+    while($true){
+        Write-Host "`n1  Show package list`n2  Edit package list`n3  Restore default package list`nQ  Back"
+        $choice=(Read-Host 'Package list selection').Trim().ToLowerInvariant()
+        if($choice -in @('q','')){return}
+        if($choice -notin @('1','2','3')){continue}
+        try{
+            if(-not (Test-Path -LiteralPath $list) -and -not (Test-Path -LiteralPath $path) -and
+               @(Get-ScienceLayoutStatuses | Where-Object {$_.ScienceExists}).Count){
+                Write-Host 'Use Install/update on your existing root first to recover its saved package choices.'
+                continue
+            }
+            if($choice -eq '3'){
+                if((Read-Host 'Restore ordinary defaults in this package list? [y/N]') -notmatch '^(?i:y|yes)$'){continue}
+                $managed=@(Get-ScienceManagedRequests)
+                $ordinary=@((Get-ScienceDefaultConfiguration).ScientificPackages | Where-Object {$managed -cnotcontains (Get-ScienceSpecName $_)})
+                if(Test-Path -LiteralPath $list){
+                    Assert-ScienceRegularPath $list
+                    Set-ScienceConfigBytes -Path $list -Bytes (Get-SciencePackageListBytes $ordinary) -ExpectedBytes ([IO.File]::ReadAllBytes($list))
+                }else{Set-ScienceConfigBytes -Path $list -Bytes (Get-SciencePackageListBytes $ordinary) -CreateOnly}
+                Write-Host "Default ordinary package requests restored in $list"
+                continue
+            }
+            if(-not (Test-Path -LiteralPath $list)){$null=Initialize-SciencePackageList}
+            Assert-ScienceRegularPath $list
+            if($choice -eq '1'){Write-Host ([IO.File]::ReadAllText($list))}
+            elseif(Get-Command notepad.exe -ErrorAction SilentlyContinue){ & notepad.exe $list }
+            else{Write-Host "Open $list with a text editor."}
+        }catch{Write-Host $_.Exception.Message -ForegroundColor Yellow}
+    }
+}
+
 function Get-ScienceDefaultConfiguration {
     $value=Read-ScienceJson (Join-Path (Get-ScienceSharedDirectory) 'science-release.default.json')
     $policy=Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
@@ -128,7 +234,7 @@ function Convert-ScienceLegacyConfiguration {
     return Assert-ScienceConfiguration ([pscustomobject]@{SchemaVersion=1;Channels=$channels;ScientificPackages=@($requests)})
 }
 function Set-ScienceConfigBytes {
-    param([string]$Path,[byte[]]$Bytes,[byte[]]$ExpectedBytes=$null)
+    param([string]$Path,[byte[]]$Bytes,[byte[]]$ExpectedBytes=$null,[switch]$CreateOnly)
     $parent=Split-Path -Parent $Path
     $cursor=$parent
     while ($cursor) {
@@ -148,7 +254,11 @@ function Set-ScienceConfigBytes {
             Assert-ScienceRegularPath $Path
             if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -cne [Convert]::ToBase64String($ExpectedBytes)) {throw 'Configuration changed during review; no replacement was made. Start again.'}
         }
-        if ([IO.File]::Exists($Path)) {[IO.File]::Replace($tmp,$Path,[NullString]::Value)} else {[IO.File]::Move($tmp,$Path)}
+        if($CreateOnly){
+            try{[IO.File]::Move($tmp,$Path)}
+            catch [IO.IOException]{Assert-ScienceRegularPath $Path}
+        }elseif ([IO.File]::Exists($Path)){[IO.File]::Replace($tmp,$Path,[NullString]::Value)}
+        else{[IO.File]::Move($tmp,$Path)}
     } finally {if ([IO.File]::Exists($tmp)) {[IO.File]::Delete($tmp)}}
 }
 function Get-ScienceConfigurationOrigins {
@@ -240,6 +350,7 @@ function Initialize-ScienceConfiguration {
 function Get-ScienceEffectiveRelease {
     $path=Get-ScienceConfigurationPath
     $value=if (Test-Path -LiteralPath $path) {Convert-ScienceLegacyConfiguration (Read-ScienceJson $path) (Join-Path (Split-Path -Parent $path) 'science-release.ps1')} else {Get-ScienceDefaultConfiguration}
+    $value=Join-SciencePackageList $value $path
     $policy=Read-ScienceJson (Join-Path $PSScriptRoot 'science-installer-release.json')
     foreach ($key in @('SchemaVersion','Channels','ScientificPackages')) {$policy | Add-Member -NotePropertyName $key -NotePropertyValue $value.$key -Force}
     return $policy
@@ -274,6 +385,10 @@ function Show-ScienceNewRootConfiguration {
     }
     Assert-ScienceRegularPath $Path
     $original=[IO.File]::ReadAllBytes($Path)
+    if(Test-Path -LiteralPath (Get-SciencePackageListPath $Path)){
+        Write-Host ('Fresh Science installation would use saved package list: '+(Get-SciencePackageListPath $Path))
+        return
+    }
     $saved=Read-ScienceJson $Path
     if(@($saved.PSObject.Properties.Name) -cnotcontains 'SchemaVersion'){
         Write-Host 'The new root would use the existing saved legacy configuration. Review its migration before changing package requests.'
@@ -309,12 +424,12 @@ function Get-ScienceMissingReleasePackages {
     return @( (Get-ScienceDefaultConfiguration).ScientificPackages|Where-Object {$names -cnotcontains (Get-ScienceSpecName $_)} )
 }
 function Update-ScienceReleasePackages {
-    param([string]$Path=(Get-ScienceConfigurationPath),[bool]$Interactive=$false,[scriptblock]$Reviewer=$null)
+    param([string]$Path=(Get-ScienceConfigurationPath),[bool]$Interactive=$false,[scriptblock]$Reviewer=$null,[switch]$ManagedOnly)
     Assert-ScienceRegularPath $Path
     $original=[IO.File]::ReadAllBytes($Path)
     $value=Assert-ScienceConfiguration (Read-ScienceJson $Path)
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -cne [Convert]::ToBase64String($original)){throw 'Configuration changed while reading; start again.'}
-    $missing=@(Get-ScienceMissingReleasePackages $value)
+    $missing=@(if(-not $ManagedOnly){Get-ScienceMissingReleasePackages $value})
     $current=@{}
     foreach($spec in (Get-ScienceDefaultConfiguration).ScientificPackages){$current[(Get-ScienceSpecName $spec)]=$spec}
     $previousPath=Join-Path (Get-ScienceSharedDirectory) 'science-release-previous-defaults.json'
@@ -326,7 +441,10 @@ function Update-ScienceReleasePackages {
             $replacements.Add($spec,$current[$name])
         }
     }
-    if(-not $missing.Count -and -not $replacements.Count){Write-Host 'Release defaults: all default package names are requested; user constraints/channels are retained.';return $value}
+    if(-not $missing.Count -and -not $replacements.Count){
+        if(-not $ManagedOnly){Write-Host 'Release defaults: all default package names are requested; user constraints/channels are retained.'}
+        return $value
+    }
     if($missing.Count){Write-Host ('Release-default requests absent from your configuration: '+($missing -join ', '))}
     foreach($spec in $replacements.Keys){Write-Host ('Changed release default: '+$spec+' -> '+$replacements[$spec])}
     Write-Host 'Custom requests, constraints and channels are retained.'

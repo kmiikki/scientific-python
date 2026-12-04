@@ -22,6 +22,25 @@ def package_name(spec):
     return match[1].lower()
 
 
+def managed_requests():
+    schema = Path(__file__).with_name('science-release.schema.json')
+    return frozenset(json.loads(schema.read_text(encoding='utf-8-sig'))['x-managed-requests'])
+
+
+def ordinary_requests(path, identify=package_name):
+    managed = managed_requests()
+    for number, line in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
+        spec = line.strip()
+        if not spec or spec.startswith('#'):
+            continue
+        try:
+            if identify(spec) in managed:
+                raise ValueError('This request is managed by the installer. Use menu O for PyTorch.')
+        except ValueError as error:
+            raise ValueError(f'{path}:{number}: {error}') from error
+        yield spec
+
+
 def coverage(configuration,defaults,records,import_checks=()):
     required={package_name(s) for s in configuration['ScientificPackages']}
     release={package_name(s) for s in defaults['ScientificPackages']}

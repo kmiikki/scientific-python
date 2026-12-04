@@ -90,6 +90,71 @@ def defaults(directory):
 def active_path():
     return Path(os.environ.get('XDG_CONFIG_HOME',str(Path.home()/'.config')))/'scientific-python/science-release.json'
 
+def package_list(path=None):
+    return (Path(path) if path is not None else active_path()).absolute().with_name('packages.txt')
+
+
+def package_list_text(specs):
+    return ('# One Conda package request per line. Blank lines and lines starting with # are ignored.\n'
+            '# Removing a line removes the request. Uninstall installed packages separately with Micromamba.\n'
+            + ''.join(spec + '\n' for spec in specs)).encode('utf-8')
+
+
+def selected_packages(value, directory, path):
+    listing = package_list(path)
+    _plain_path(listing)
+    if not listing.exists():
+        return value
+    if not listing.is_file():
+        raise ConfigError(f'Package list must be a regular file: {listing}')
+    managed = _package_report.managed_requests()
+    technical = [spec for spec in value['ScientificPackages'] if spec_name(spec) in managed]
+    try:
+        ordinary = list(_package_report.ordinary_requests(listing, lambda spec: spec_name(spec, value['Channels'])))
+        return validate(dict(value, ScientificPackages=technical + ordinary), directory)
+    except (OSError, ValueError) as error:
+        raise ConfigError(f'Cannot use package list {listing}: {error}') from error
+
+
+def prepare_package_list(directory, path=None):
+    """Split the saved requests once. A published list always wins on retry."""
+    path = Path(path) if path is not None else active_path()
+    _plain_path(path)
+    original = path.read_bytes() if path.exists() else None
+    value = migrate(read_json(path), directory) if original is not None else defaults(directory)
+    if original is not None and path.read_bytes() != original:
+        raise ConfigError(f'Package configuration changed during migration: {path}')
+    listing = package_list(path)
+    _plain_path(listing)
+    if not listing.exists():
+        managed = _package_report.managed_requests()
+        ordinary = [spec for spec in value['ScientificPackages'] if spec_name(spec) not in managed]
+        atomic_write(listing, package_list_text(ordinary), create_only=True)
+    effective = selected_packages(value, directory, path)
+    if original is not None:
+        managed = _package_report.managed_requests()
+        technical = dict(value, ScientificPackages=[spec for spec in value['ScientificPackages']
+                                                    if spec_name(spec) in managed])
+        require_workflow(technical)
+        if technical != value:
+            atomic_write(path, (json.dumps(technical, indent=2, ensure_ascii=False) + '\n').encode(), expected=original)
+    return effective
+
+
+def restore_package_list(directory, path=None):
+    path = Path(path) if path is not None else active_path()
+    listing = package_list(path)
+    managed = _package_report.managed_requests()
+    ordinary = [spec for spec in defaults(directory)['ScientificPackages'] if spec_name(spec) not in managed]
+    _plain_path(listing)
+    if listing.exists():
+        if not listing.is_file():
+            raise ConfigError(f'Package list must be a regular file: {listing}')
+        atomic_write(listing, package_list_text(ordinary), expected=listing.read_bytes())
+    else:
+        atomic_write(listing, package_list_text(ordinary), create_only=True)
+
+
 def _foundation(old):
     for key in ('Python','Spyder','OpenCV','OpenCVMaxExclusive','FFmpeg','FFmpegMaxExclusive'):
         if key not in old or not isinstance(old[key],str) or not re.fullmatch(r'\d+(?:\.\d+){0,3}',str(old[key])):raise ConfigError('Legacy configuration has invalid/missing '+key+'.')
@@ -106,7 +171,7 @@ def migrate(value,directory):
     result={'SchemaVersion':1,'Channels':value.get('Channels',['conda-forge']),'ScientificPackages':[x for x in _foundation(value) if spec_name(x) not in names]+packages}
     return validate(result,directory)
 
-def atomic_write(path,content,expected=None):
+def atomic_write(path,content,expected=None,*,create_only=False):
     path=Path(path)
     _plain_path(path)
     if path.is_symlink():raise ConfigError('Refusing symlink configuration: '+str(path))
@@ -119,7 +184,20 @@ def atomic_write(path,content,expected=None):
         if expected is not None:
             _plain_path(path)
             if path.read_bytes()!=expected:raise ConfigError('Configuration changed during review; no replacement was made. Start again.')
-        os.replace(tmp,path)
+        if create_only:
+            _plain_path(path)
+            try:
+                os.link(tmp, path)
+                descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(descriptor)
+                finally:
+                    os.close(descriptor)
+            except FileExistsError:
+                # A concurrent editor or initializer owns the published list.
+                pass
+        else:
+            os.replace(tmp,path)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 
@@ -215,6 +293,9 @@ def review_new_root_configuration(directory, root, existing_roots, reader=input,
     if not path.exists():
         output('No active configuration. Starting with the release defaults.')
         return
+    if package_list(path).exists():
+        output(f'Fresh Science installation would use saved package list: {package_list(path)}')
+        return
     original = path.read_bytes()
     value = migrate(read_json(path), directory)
     _, origins, selected = _origin_known(path, root)
@@ -241,7 +322,7 @@ def effective(directory,path=None):
     directory=Path(directory);path=Path(path) if path is not None else active_path()
     user=migrate(read_json(path),directory) if path.exists() or path.is_symlink() else defaults(directory)
     policy=read_json(directory/'science-installer-release.json')
-    return dict(policy,**user)
+    return dict(policy, **selected_packages(user, directory, path))
 
 def require_workflow(config):
     required=('python','python_abi','spyder','apache-arrow-proc','opencv','ffmpeg')
@@ -256,20 +337,21 @@ def missing_release_packages(value,directory):
     return [s for s in defaults(directory)['ScientificPackages'] if spec_name(s) not in names]
 
 
-def offer_release_packages(directory,path=None,interactive=False,reviewer=None,output=print):
+def offer_release_packages(directory,path=None,interactive=False,reviewer=None,output=print,*,managed_only=False):
     """Offer additions and replacements of byte-for-byte historical defaults."""
     path=Path(path) if path is not None else active_path()
     _plain_path(path)
     original=path.read_bytes()
     value=validate(read_json(path),directory)
     if path.read_bytes()!=original:raise ConfigError('Configuration changed while reading; start again.')
-    missing=missing_release_packages(value,directory)
+    missing=[] if managed_only else missing_release_packages(value,directory)
     current={spec_name(spec):spec for spec in defaults(directory)['ScientificPackages']}
     previous=read_json(shared(directory)/'science-release-previous-defaults.json')
     replacements={spec:current[spec_name(spec)] for spec in value['ScientificPackages']
                   if spec in previous and spec_name(spec) in current and current[spec_name(spec)]!=spec}
     if not missing and not replacements:
-        output('Release defaults: all default package names are requested; user constraints/channels are retained.')
+        if not managed_only:
+            output('Release defaults: all default package names are requested; user constraints/channels are retained.')
         return value
     if missing:
         output('Release-default requests absent from your configuration: '+', '.join(missing))

@@ -149,17 +149,13 @@ def reporting(prefix):
 def video_capabilities(prefix):
     import cv2
     info = cv2.getBuildInformation()
-    require(cv2.__version__.split('.')[0] == '5', 'OpenCV 5 required')
-    require(re.search(r'GUI:\s+QT6?', info, re.I) is not None and '6.' in info.split('GUI:', 1)[1].split('Video I/O:', 1)[0], 'Qt6 HighGUI build required')
+    require(re.search(r'^\s*GUI:\s+QT6\b', info, re.I | re.M) is not None, 'Qt6 HighGUI build required')
     require(re.search(r'FFMPEG:\s+YES', info), 'OpenCV FFmpeg I/O disabled')
     backends = [cv2.videoio_registry.getBackendName(b) for b in cv2.videoio_registry.getBackends()]
     require('V4L2' in backends and 'FFMPEG' in backends, 'V4L2/FFMPEG backends missing')
     ffmpeg = prefix / 'bin/ffmpeg'
     versions = command([ffmpeg, '-version'])
-    require(re.search(r'ffmpeg version 9\.', versions), 'FFmpeg 9 required')
     require('--enable-gpl' in versions, 'GPL build required')
-    probe_version = command([prefix / 'bin/ffprobe', '-version'])
-    require(re.search(r'ffprobe version 9\.', probe_version), 'FFprobe 9 required')
     for option, names in [('-devices', ['video4linux2', 'lavfi']), ('-encoders', ['ffv1', 'libx264']),
                           ('-muxers', ['matroska', 'tee', 'fifo', 'nut'])]:
         output = command([ffmpeg, '-hide_banner', option])

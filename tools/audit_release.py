@@ -26,6 +26,40 @@ def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def source_manifest(root=ROOT):
     return ''.join(digest(p)+'  '+p.relative_to(root).as_posix()+'\n' for p in public_files(root) if p.name!='SOURCE-SHA256SUMS.txt')
 
+def candidate_documentation(root):
+    readme = (root / 'README.md').read_text()
+    testing = (root / 'docs/testing.md').read_text()
+    handoff = (root / 'docs/release-checklist.md').read_text()
+    changes = (root / 'CHANGELOG.md').read_text()
+    label = r'(\d+\.\d+\.\d+) RC([1-9]\d*)'
+    current = re.search(r'^## ' + label + r' verification$', testing, re.M)
+    if current is None:
+        return ['Testing has no current release candidate verification section']
+    version, rc = current.groups()
+    candidate = f'{version} RC{rc}'
+    result_anchor = f'#{version.replace(".", "")}-rc{rc}-verification'
+    latest_change = re.search(r'^## ' + label + r' development candidate$', changes, re.M)
+    checks = [
+        (re.findall(r'\*\*' + label + r' development candidate\.\*\*', readme) == [(version, rc)],
+         'README candidate must match the latest testing section'),
+        (re.findall(r'\[Current results\]\(([^)]+)\)', readme) == ['docs/testing.md' + result_anchor],
+         'README Current results must link to the current testing heading'),
+        (f'The current candidate is {candidate},' in handoff and
+         re.findall(r'\[Current results\]\(([^)]+)\)', handoff) == ['testing.md' + result_anchor],
+         'The release checklist must identify and link the current candidate'),
+        (set(re.findall(r'scientific-python-\d+\.\d+\.\d+-rc\d+\.zip', handoff))
+         == {f'scientific-python-{version}-rc{rc}.zip'} and
+         set(re.findall(r'--candidate (rc\d+)', handoff)) == {f'rc{rc}'},
+         'Release checklist archive names and build arguments must match the current candidate'),
+        (latest_change is not None and latest_change.groups() == (version, rc),
+         'The latest changelog entry must match the current candidate'),
+    ]
+    for platform in ('linux', 'windows'):
+        policy = json.loads((root / platform / 'science-installer-release.json').read_text())
+        checks.append((policy.get('InstallerVersion') == version, f'{platform} installer version disagrees with the current candidate'))
+    return [message for ok, message in checks if not ok]
+
+
 def audit(root=ROOT):
     files=public_files(root);errors=[];checks={}
     expected=source_manifest(root)
@@ -42,6 +76,9 @@ def audit(root=ROOT):
         expected_names|={'shared/'+p.relative_to(root/'shared').as_posix() for p in files if p.is_relative_to(root/'shared')}
         if names!=expected_names:errors.append('Incomplete platform manifest: '+platform)
     checks['platform_manifests']=not any('platform manifest' in x for x in errors)
+    candidate_errors = candidate_documentation(root)
+    checks['candidate_documentation'] = not candidate_errors
+    errors.extend(candidate_errors)
     for path in files:
         relative=path.relative_to(root).as_posix()
         if path.is_symlink():errors.append('Public symlink: '+relative)
