@@ -1,8 +1,34 @@
 # Testing and acceptance
 
+## 0.9.4 RC8 verification
+
+RC8 starts from `db57cde5880ceb05b1603e04bcaa938c52db6df0`. The user rejected RC7 on Niobium after its legacy lock migration passed. A captured Micromamba 2.10.0 targeted `update` ran with `--no-allow-uninstall --no-prune-deps --dry-run --json`, 52 MatchSpecs including CUDA constraints, and the conda-forge channel. It returned exit 0 and `success: true`, with 33 LINK and 32 UNLINK actions. The selected Science prefix contained 639 package records, including Numba 0.68.1 and llvmlite 0.50.0. Both the effective package requests and the native command contained the bare `numba` request. The plan listed Numba and llvmlite under UNLINK without replacement LINK records. RC7 correctly recognized a missing direct request. The package transaction stopped before native approval.
+
+Micromamba 2.10.0 gives bare targeted Update names an Update job. An explicit MatchSpec gives those targets an Install job as well. RC8 uses the nonnegative build number already inherent in a valid Conda build to express a required name. Existing version constraints, build choices and channel qualifiers go to the native manager as supplied. The CUDA preview reads only `cuda-version` and `cuda-arch` to validate the hardware and choose any series-specific toolchain requests. [Micromamba targeted Update](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/api/update.cpp#L101-L128) · [Native solver jobs](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/solver/libsolv/helpers.cpp#L1553-L1587)
+
+A read-only native replay with the RC8 constraints selected CUDA 12.9. Its plan had 26 LINK and 24 UNLINK actions. Every UNLINK had a corresponding LINK. Numba and llvmlite remained installed. The actual RC8 menu reached Micromamba's native prompt with the live Niobium prefix mounted read-only. The test declined the plan. Package records, history, ownership, the migrated 0600 lock and user configuration matched before and after the tests. The observed versions are evidence for this solve and remain independent of installer requirements.
+
+### Niobium Update performance
+
+Both candidates ran from the regular Install/update menu with the actual Niobium Linux prefix, driver, GPU and Micromamba 2.10.0. The warmed runs were sequential. The no-change comparison used temporary copy-on-write views of the same installed files. Test-only pins held the installed builds steady in each view, and each view started with its own current installer support and a passing Quick Check. The interactive normal runs used the original user requests with the prefix mounted read-only. Times start at the last setup answer, and the invocation counts cover the full menu action with `strace`.
+
+| Scenario | Endpoint | Elapsed | CUDA previews | Native interactive updates | All Micromamba invocations |
+|---|---|---:|---:|---:|---:|
+| RC7 normal | Missing Numba reported | 5.28 s | 1 | 0 | 12 |
+| RC8 normal | Native approval prompt | 9.81 s | 1 | 1 | 7 |
+| RC7 no changes | Success after finalization and Quick Check | 19.22 s | 1 | 1 | 17 |
+| RC8 no changes | Success with current finalization and Quick Check retained | 16.04 s | 1 | 1 | 6 |
+
+The native Update command alone took 4.9 s with RC7 and 5.0 s with RC8 in the no-change runs. RC8 saved 3.18 s across the full measured phase. The normal rows end at different points. RC7 stopped before starting the interactive solve. RC8 retains the separate CUDA solve for hardware selection, and ordinary CPU and No PyTorch updates omit that preview. The current Quick Check is renewed after changes to the package inventory, configuration or installed support.
+
+### Regression and acceptance scope
+
+- The Python suite ran 186 tests, with 182 passes and four platform or opt-in skips. The native Micromamba regressions cover update, cancellation, legacy locking and a direct package change requiring a new Quick Check even when the subsequent Update applies no package changes.
+- Portable PowerShell 7.6.6 covered Windows package-list migration, preflight, configuration, native streaming and approval, launcher repair and removal fixtures. Windows 11 / Windows PowerShell 5.1 and user-confirmed visual acceptance remain open for RC8.
+
 ## 0.9.4 RC7 verification
 
-RC7 starts from `eb8213f56c065fb9bdd922268fb6e0b161aaab9c`. With RC6, the user's ordinary **1 — Install/update** on Niobium identified the correct existing micromamba 2.10.0 root and then stopped at installer locking. The selected Science environment was ready and the package transaction never started. The existing lock was empty, user-owned, single-linked and unlocked, with mode 0664. Creation mode 0600 did not affect this existing inode. RC7 validates the path, file and attributable installer metadata, then uses the existing kernel lock and descriptor to normalize the old inode. A private ancestor directory protects the observed 0775 XDG root. The live root and lock are reserved for the user's acceptance run.
+RC7 starts from `eb8213f56c065fb9bdd922268fb6e0b161aaab9c`. With RC6, the user's ordinary **1 — Install/update** on Niobium identified the correct existing micromamba 2.10.0 root and then stopped at installer locking. The selected Science environment was ready and the package transaction never started. The existing lock was empty, user-owned, single-linked and unlocked, with mode 0664. Creation mode 0600 did not affect this existing inode. RC7 validates the path, file and attributable installer metadata, then uses the existing kernel lock and descriptor to normalize the old inode. A private ancestor directory protects the observed 0775 XDG root. The user's later RC7 run confirmed the migration on Niobium.
 
 ### Metadata compatibility review
 
@@ -21,7 +47,7 @@ RC7 starts from `eb8213f56c065fb9bdd922268fb6e0b161aaab9c`. With RC6, the user's
 - Package tests cover ordinary custom constraints, prior omissions, comments and blank lines, managed requests and the explicit restore action. Validation checks effective requests and separately reports omitted defaults. Migrations to the new editable list do not issue native removal requests.
 - Compatibility fixtures cover stable post releases, new Qt6 and GPL builds, an older valid FFmpeg 9 build, and multiple compatible Linux CUDA 12.9 GCC/sysroot combinations. A Qt5 build and an incompatible compiler are still rejected. The native solver remains responsible for complete MatchSpec and dependency compatibility. [NVIDIA CUDA 12.9 compiler policy](https://docs.nvidia.com/cuda/archive/12.9.0/cuda-installation-guide-linux/index.html#host-compiler-support-policy)
 - The portable Python suite ran 184 tests, with 180 passing and four native-only or opt-in tests skipped. The source audit verifies consistent README, testing, changelog, archive and handoff references. An interactive Ubuntu C run opened the displayed path in a fixture editor and restored only the ordinary list. Portable PowerShell 7.6.6 tests passed for the Windows C menu, separate preflight blockers, all 73 configuration cases, launcher repair and the existing CPU/CUDA transaction logic. The NTFS whole-root deletion case requires a Windows test volume.
-- The remaining native acceptance includes the user's normal Niobium Update, the Windows RC7 installation/update and editor workflow, native selection of the revised CUDA toolchain range, and the outstanding Ubuntu and visual G cases. RC5 Windows and RC6 Ubuntu evidence remain historical.
+- The user's normal Niobium Update verified migration and exposed an upstream solver behavior with a bare package request. See the [RC8 verification](#094-rc8-verification) for the follow-up. RC5 Windows and RC6 Ubuntu evidence remain historical.
 
 ## 0.9.4 RC6 verification
 

@@ -167,6 +167,8 @@ try {
     Set-Records $layout @('manual-user-module')
     Check (Invoke-ScienceEnvironmentSync $layout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'No-op update failed.'
     Check ($fixture.Calls[1].Arguments[0] -ceq 'update' -and $fixture.Calls[1].Arguments -ccontains '--no-prune-deps' -and $fixture.Calls[1].Arguments -ccontains '--no-allow-uninstall') 'Update could unexpectedly prune packages.'
+    Check ($fixture.Calls[1].Arguments -ccontains "numpy[build_number='>=0']") 'A bare direct request did not reach the required native Update path.'
+    Check ($fixture.Calls[1].Arguments -cnotcontains '--dry-run') 'A normal CPU Update used a separate solve.'
     Check ($fixture.Finalize -eq 1) 'No-op update repeated launcher installation.'
     Check ((Get-ScienceRecords $layout.Science).ContainsKey('manual-user-module')) 'Manually added module disappeared.'
     Write-Host 'PASS no-op update skips finalization and preserves manually added package'

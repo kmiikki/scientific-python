@@ -277,7 +277,8 @@ class TestCandidate(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             evidence = m.adoption_evidence(self.root, self.home, binary)
             m.write_migration_receipt(self.root, self.home, binary, evidence)
-            self.assertFalse(m.sync(self.root, config, runner=runner, execute=execute, existing=True, home=self.home, mm=binary))
+            changed, _ = m.sync(self.root, config, runner=runner, execute=execute, existing=True, home=self.home, mm=binary)
+            self.assertFalse(changed)
             self.assertEqual(m.ownership_json(self.receipt)['phase'], 'installed')
             self.assertTrue(m.owned_science(self.root))
         argv = execute.call_args.args[0]

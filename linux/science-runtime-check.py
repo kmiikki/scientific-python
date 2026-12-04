@@ -88,7 +88,7 @@ def packages(prefix, quick=False):
     tools = package_report_tools()
     defaults = manager.science_config.defaults(BUNDLE)
     imports = []
-    manager.check_plan({'success': True}, installed, config)
+    manager.require_installed_requests(installed, config)
     require(sys.version_info[:2] == (3, 14), 'Python 3.14 is required')
     require(not hasattr(sys, '_is_gil_enabled') or sys._is_gil_enabled(), 'GIL must be enabled')
     modules = ['numpy', 'scipy', 'pandas', 'matplotlib', 'seaborn', 'sympy', 'statsmodels', 'sklearn',

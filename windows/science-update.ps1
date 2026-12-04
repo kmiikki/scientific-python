@@ -551,15 +551,43 @@ function Get-ScienceRecoveryStatus {
     return 'managed'
 }
 
+function Get-SciencePlannedCudaPackages {
+    param($Actions,$Installed)
+    $selected=@{}
+    foreach($name in 'cuda-version','cuda-arch'){
+        $linked=@($Actions.LINK | Where-Object {$_.name -ceq $name})
+        if($linked.Count){
+            $record=$linked[0]
+            $build=if($record.build){$record.build}else{$record.build_string}
+            $download=@($Actions.FETCH | Where-Object {
+                $_.name -ceq $name -and $_.build -ceq $build -and $_.version -ceq $record.version
+            })
+            $selected[$name]=if($download.Count){$download[0]}else{$record}
+        }elseif($Installed.ContainsKey($name) -and $name -cnotin @($Actions.UNLINK | ForEach-Object {$_.name})){
+            $selected[$name]=$Installed[$name]
+        }
+    }
+    return $selected
+}
+
 function Get-ScienceNativeResult {
     param($Layout,[string[]]$Arguments,[hashtable]$Environment,$Fallback,$Request,[switch]$Console)
     if($Fallback -and $Fallback.Tool){
         $Request.dry_run=-not $Console
         return Invoke-ScienceCudaBridge $Layout $Fallback $Request -Console:$Console
     }
+    if($Arguments[0] -ceq 'update'){
+        # An explicit MatchSpec gives Micromamba a mandatory Install job as
+        # well as its targeted Update job. All valid build numbers are >= 0.
+        $Arguments+=@($Request.specs | ForEach-Object {
+            if($_ -ieq (Get-ScienceSpecName $_)){"${_}[build_number='>=0']"}else{$_}
+        })
+    }else{
+        $Arguments+=@($Request.specs)
+    }
     if(-not $Console){
         $Arguments+=@('--dry-run','--json')
-        $status=if($Fallback){'Micromamba CUDA compatibility dry-run'}else{'Micromamba package dry-run'}
+        $status=if($Fallback){'Micromamba CUDA compatibility dry-run'}else{'Micromamba optional removal dry-run'}
         return Invoke-ScienceNative $Layout.Micromamba $Arguments $Environment -Status $status
     }
     return Invoke-ScienceNative $Layout.Micromamba $Arguments $Environment -Console:$Console
@@ -729,12 +757,12 @@ function Invoke-ScienceEnvironmentSync {
         $requiresPackageApproval=$false
         if($cuda -or $RemovePyTorch){
             if($cuda){$fallback=@{Settings=$cuda;Tool=$null}}
-            $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+            $probe=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request
             $conflict=$probe.Stdout+$probe.Stderr
             if($probe.ExitCode -ne 0 -and $cuda -and -not $cuda.NativeArch -and $conflict -cmatch '\b__cuda_arch\b'){
                 Write-Host 'Micromamba could not satisfy CEP 46. Checking with the isolated hardware-verified Conda fallback.'
                 $fallback.Tool=Initialize-ScienceCudaTool $Layout
-                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                $probe=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request
                 $conflict=$probe.Stdout+$probe.Stderr
             }
             $canRefresh=$cuda -and $existing -and $fallback.Tool
@@ -742,7 +770,7 @@ function Invoke-ScienceEnvironmentSync {
                 # The driver-native range takes priority over minor compatibility.
                 $request.update_all=$true
                 Write-Host "Conda is reconsidering installed dependencies with CUDA below $($cuda.RuntimeLimit). No user input is required."
-                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                $probe=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request
                 $conflict=$probe.Stdout+$probe.Stderr
             }
             if($probe.ExitCode -ne 0 -and $cuda -and $cuda.MinorLimit -and
@@ -753,11 +781,11 @@ function Invoke-ScienceEnvironmentSync {
                 $request.specs=$solverSpecs
                 $request.update_all=$false
                 Write-Host "Trying the verified CUDA minor-compatibility range below $($cuda.MinorLimit), including earlier series. No user input is required."
-                $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                $probe=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request
                 if($canRefresh -and (Test-ScienceNativeUnsatisfiable $probe)){
                     $request.update_all=$true
                     Write-Host "Conda is reconsidering installed dependencies with CUDA below $($cuda.MinorLimit). No user input is required."
-                    $probe=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request
+                    $probe=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request
                 }
             }
             if($probe.ExitCode -ne 0){
@@ -766,28 +794,18 @@ function Invoke-ScienceEnvironmentSync {
                 }
                 throw "Native package solve failed (exit $($probe.ExitCode)). $($probe.Stderr) $($probe.Stdout)"
             }
-            Write-Host 'Science package preview calculated. Checking the proposed package identities.'
             $plan=ConvertFrom-ScienceTransactionJson $probe.Stdout
             $requiresPackageApproval=[bool]@(@($plan.actions.LINK)+@($plan.actions.UNLINK) | Where-Object {$_}).Count
             if($plan.success -ne $true){throw 'The native tool did not report a successful plan.'}
-            $projected=@{}
-            foreach($key in $before.Keys){$projected[$key]=$before[$key]}
-            $fetch=@{}
-            foreach($record in @($plan.actions.FETCH)){if($record){$fetch[$record.name]=$record}}
-            foreach($record in @($plan.actions.UNLINK)){if($record){$projected.Remove($record.name)}}
-            foreach($record in @($plan.actions.LINK)){
-                if(-not $record){continue}
-                $detail=$fetch[$record.name]
-                $build=if($record.build){$record.build}else{$record.build_string}
-                if(-not $detail -or $detail.build -cne $build -or $detail.version -cne $record.version){$detail=$record}
-                $projected[$record.name]=$detail
-            }
-            Assert-ScienceRequestedPackages $projected $Packages $configuration
             if($cuda){
-                $minor=Assert-ScienceCudaSolution $projected $cuda -Probe
-                if($minor){
+                $selected=Get-SciencePlannedCudaPackages $plan.actions $before
+                if(Assert-ScienceCudaSolution $selected $cuda -Probe){
                     Write-Warning 'CUDA 13 uses driver minor-version compatibility. New driver features and PTX JIT may require a newer NVIDIA driver.'
                 }
+            }else{
+                $linked=@($plan.actions.LINK | ForEach-Object {$_.name})
+                $lost=@($plan.actions.UNLINK | Where-Object {$_.name -cin $requested -and $_.name -cnotin $linked})
+                if($lost.Count){throw "Optional removal would remove other requested packages: $($lost.name -join ', ')."}
             }
         }
 
@@ -811,7 +829,7 @@ function Invoke-ScienceEnvironmentSync {
             $start=[Diagnostics.Stopwatch]::StartNew()
             Write-Host 'Opening the native Science package plan. Review the plan and answer the package manager when prompted.'
             $nativeStarted=$true
-            $result=Get-ScienceNativeResult $Layout ($arguments+$solverSpecs) $environment $fallback $request -Console
+            $result=Get-ScienceNativeResult $Layout $arguments $environment $fallback $request -Console
             Write-Host ('Package manager elapsed: {0:n1} seconds' -f $start.Elapsed.TotalSeconds)
         } finally {
             if($guard){Stop-ScienceGtkGuard $guard $Layout}

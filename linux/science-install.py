@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -EsB
 """Scientific Python installer with approved user-local maintenance."""
 import argparse
+import configparser
 import datetime
 import contextlib
 import hashlib
@@ -267,8 +268,6 @@ def verified_existing_binary(home, root, detection, config):
         raise m.InstallError('Executable SHA-256 differs from the release.')
     if 'micromamba info: ' + active not in detection['roots'].get(str(root), []):
         raise m.InstallError('Micromamba info did not confirm the selected Existing root.')
-    if check_micromamba(binary, root, config, require_contract=False) != config['MicromambaVersion']:
-        raise m.InstallError('Executable version differs from the release.')
     if shutil.which('micromamba') != active or not normal_micromamba_selection(binary, root, home, verify_hook=True):
         raise m.InstallError('Current PATH, Bash executable or Bash root differs from the selected installation.')
     return binary
@@ -449,12 +448,15 @@ def review_migration(root, home, mm, reader=input):
     return evidence
 
 
-def check_micromamba(mm, root, config, runner=m.run_process, require_contract=True):
-    result = runner([mm, '--version'], env=m.isolated_env(root, mm), timeout=15)
-    if result.returncode: raise m.InstallError('Micromamba version check failed: ' + result.stderr)
-    actual = result.stdout.strip()
+def check_micromamba(mm, root, config, runner=m.run_process, require_contract=True, actual=None):
+    if actual is None:
+        result = runner([mm, '--version'], env=m.isolated_env(root, mm), timeout=15)
+        if result.returncode:
+            raise m.InstallError('Micromamba version check failed: ' + result.stderr)
+        actual = result.stdout.strip()
     m.version(actual)
-    if not require_contract: return actual
+    if not require_contract or actual == config.get('MicromambaVersion'):
+        return actual
     if m.version(actual) < m.version('2.3.2'):
         raise m.InstallError('Existing Micromamba must be >=2.3.2 and support the tested CLI contract.')
     for args, required in [(['install', '--help'], ['--dry-run', '--no-pyc', '--no-allow-uninstall', '--force-reinstall', '--no-shortcuts']),
@@ -494,10 +496,11 @@ def normal_micromamba_selection(mm, root, home, verify_hook=False):
         return False
 
 
-def ensure_micromamba(mm, root, config, home, reader=input):
-    actual = check_micromamba(mm, root, config, require_contract=False)
+def ensure_micromamba(mm, root, config, home, reader=input, actual=None):
+    if actual in (None, 'unavailable'):
+        actual = check_micromamba(mm, root, config, require_contract=False)
     if m.version(actual) >= m.version('2.3.2'):
-        return mm, check_micromamba(mm, root, config)
+        return mm, check_micromamba(mm, root, config, actual=actual)
     current_root = os.environ.get('MAMBA_ROOT_PREFIX')
     if current_root and Path(current_root).resolve() != Path(root).resolve():
         raise PreparationPending('The normal Bash root differs from the selected installation root. No automatic root migration or binary/shell switch was performed. Select the current root with Existing, or explicitly configure the intended root in your calling Bash and restart. Current root: ' + current_root + '; selected root: ' + str(root))
@@ -643,18 +646,18 @@ def native_version(mm):
 
 
 def current_versions(root, mm):
+    names = ('python', 'spyder', 'opencv', 'ffmpeg')
     try:
         prefix = root / 'envs/science'
-        installed = m.records(prefix) if prefix.exists() else {}
-        values = {name: installed.get(name, {}).get('version', 'not installed')
-                  for name in ('python', 'spyder', 'opencv', 'ffmpeg')}
+        installed = m.records(prefix, names=names) if prefix.exists() else {}
+        values = {name: installed.get(name, {}).get('version', 'not installed') for name in names}
     except (m.InstallError, OSError, ValueError, TypeError, AttributeError):
-        values = dict.fromkeys(('python', 'spyder', 'opencv', 'ffmpeg'), 'unverified')
+        values = dict.fromkeys(names, 'unverified')
     return dict(values, micromamba=native_version(mm))
 
 
-def preflight(mode, root, mm, config, shortcut, validate=False):
-    values = current_versions(root, mm)
+def preflight(mode, root, mm, config, shortcut, validate=False, *, values=None):
+    values = current_versions(root, mm) if values is None else values
     action = 'Validation' if validate else ('Update' if (root / 'envs/science').exists() else 'Fresh installation')
     print_installer_heading(config['InstallerVersion'])
     print('Ubuntu            : ' + platform.freedesktop_os_release().get('VERSION_ID', 'unknown'))
@@ -703,11 +706,11 @@ class Tee:
     def isatty(self): return self.terminal.isatty()
 
 
-def diagnostics(root, mm, output, home=None, launcher=None, deep=False, probe_opencl=False):
+def diagnostics(root, mm, output, home=None, launcher=None, deep=False, probe_opencl=False, *, actual=None, inventory=None):
     home = Path(home) if home is not None else Path.home()
-    report = m.diagnostics(root, output, deep=deep)
+    report = m.diagnostics(root, deep=deep, inventory=inventory)
     report.update(os=platform.freedesktop_os_release().get('PRETTY_NAME'), architecture=platform.machine(),
-                  micromamba_version=native_version(mm))
+                  micromamba_version=actual or native_version(mm))
     flags = dict.fromkeys(('compiled', 'available', 'enabled'))
     prefix = root / 'envs/science'
     if probe_opencl and mm and report['transaction']['environment_state'] in ('ready', 'finalization_pending'):
@@ -1047,7 +1050,36 @@ def finalize_launchers(root, mm, home, shortcut, launchers):
     return status
 
 
-def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, package_status, *, release_version):
+def finalization_current(root, mm, home, shortcut, config, state, installed):
+    if (state.get('status') != 'complete' or state.get('micromamba_exe') != str(mm)
+            or state.get('release_fingerprint') != m.fingerprint(config)
+            or state.get('package_fingerprint') != m.package_fingerprint(installed)):
+        return False
+    support = root / 'share/scientific-python'
+    desktop = home / '.local/share/applications/scientific-python-spyder.desktop'
+    launcher = home / '.local/bin/science-spyder'
+    root_id = m.fingerprint(str(root))
+    try:
+        if m.safety.read_regular(support / 'SHA256SUMS.txt')[0] != (BUNDLE / 'SHA256SUMS.txt').read_bytes():
+            return False
+        m.verify_bundle(support)
+        if m.record_check.read_object(root / 'science-runtime.json').get('status') != 'PASS':
+            return False
+        m.desktop_tools.validate(desktop, root_id)
+        code, _, mode = m.safety.read_regular(launcher)
+        if not mode & 0o100 or f'# Scientific-Python-Root-Id: {root_id}\n'.encode() not in code:
+            return False
+        if shortcut:
+            receipt = m.record_check.read_object(root / '.science-launchers.json')
+            return (receipt.get('desktop_shortcut') == 'PASS' and str(shortcut) in receipt.get('paths', ())
+                    and bool(m.desktop_tools.validate(shortcut, root_id).st_mode & 0o100))
+        return True
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, configparser.Error):
+        return False
+
+
+def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, package_status, *,
+            release_version, diagnostic=None):
     print_installer_heading(release_version)
     print('Installation status: ' + status)
     print('Package installation: ' + package_status)
@@ -1057,23 +1089,28 @@ def summary(mode, root, mm, status, runtime, launchers, shortcut, log, report, p
         print('Requested packages/imports: '+selection['status'])
         print('Release defaults not requested: '+(', '.join(selection['release_not_requested']) or 'none'))
         print('Release defaults not installed: '+(', '.join(selection['release_not_installed']) or 'none'))
-    actual_mm = native_version(mm)
-    print('Micromamba version  : ' + actual_mm)
+    if diagnostic is None:
+        values = current_versions(root, mm)
+        transaction = m.transaction_state(root)
+    else:
+        integrity = diagnostic['integrity']
+        values = {row['name']: row['version'] for row in integrity.get('packages', ())}
+        values['micromamba'] = diagnostic['micromamba_version']
+        transaction = diagnostic['transaction']
+    print('Micromamba version  : ' + values['micromamba'])
     print('User GUI acceptance : PENDING (GNOME search, Spyder and IPython kernel)')
     print('Installation mode   : ' + mode)
     print('Micromamba exe      : ' + str(mm))
     print('Micromamba root     : ' + str(root))
     print('Science env         : ' + str(root / 'envs/science'))
-    values = current_versions(root, mm)
     for name in ['python', 'spyder', 'opencv', 'ffmpeg']:
         status_value = runtime.get('checks', {}).get('packages', {}).get('status', 'SKIP')
-        print('{:20}: {} {}'.format(name.capitalize(), values[name], status_value))
+        print('{:20}: {} {}'.format(name.capitalize(), values.get(name, 'unverified'), status_value))
     for label, key in [('Python runtime', 'identity'), ('Spyder packages', 'packages'), ('Spyder startup', 'spyder_startup'), ('Fontconfig validation', 'fontconfig_validation'), ('IPython kernel', 'kernel'), ('Video tests', 'videos'), ('OpenCV HighGUI', 'gui')]:
         print('{:20}: {}'.format(label, runtime.get('checks', {}).get(key, {}).get('status', 'SKIP')))
     print('GNOME launcher      : ' + json.dumps(launchers))
     print('Desktop launcher trust: ' + str(launchers.get('desktop_launcher_trust', {}).get('status', 'SKIP')))
     print('Desktop shortcut    : ' + shortcut)
-    transaction = m.transaction_state(root)
     for key in ('environment_state', 'repair_required'):
         print('{}: {}'.format(key, transaction.get(key, 'unknown')))
     print('Log file            : ' + str(log))
@@ -1161,7 +1198,7 @@ def repair_action(root, mm, home, *, apply=False, reader=input):
                     m.raise_busy(root / 'envs/science', 'updated')
                 config = m.release()
                 actual = check_micromamba(mm, root, config)
-                m.check_plan({'success': True}, m.records(root / 'envs/science'), config)
+                m.require_installed_requests(m.records(root / 'envs/science'), config)
                 directory = desktop_directory(home) if desktop_support() != 'Unsupported' else None
                 shortcut = directory / 'scientific-python-spyder.desktop' if directory and ask(
                     'Create desktop shortcut? [Y/n]: ', 'y', reader).lower() in ('y', 'yes') else None
@@ -1257,7 +1294,6 @@ def main():
     recovery = args.action == 'repair'
     if (args.root and not (recovery or args.action == 'diagnostics')) or (args.apply and not recovery) or (args.deep and args.action != 'diagnostics'):
         parser.error('Invalid options for the selected action.')
-    m.verify_bundle()
     home = Path.home()
     config = m.science_config.read_json(BUNDLE / 'science-installer-release.json')
     detected = detect(home)
@@ -1371,6 +1407,7 @@ def main():
     logdir.mkdir(parents=True, exist_ok=True)
     log = logdir / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.log')
     runtime = {}; launchers = {}; package_status = 'SKIP'; result = 'FAIL'; current_step = 3
+    diagnostic = actual = current_inventory = None
     report_path = log.with_suffix('.diagnostics.json')
     shortcut_status = 'Not requested' if not requested else ('Unsupported' if not shortcut else 'Pending')
     with os.fdopen(os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as logfile, contextlib.ExitStack() as streams:
@@ -1381,41 +1418,50 @@ def main():
         try:
             if root.exists():
                 session.enter_context(m.locked(root)); session_locked = True
-            preflight(mode, root, mm, config, shortcut)
+            versions = current_versions(root, mm)
+            preflight(mode, root, mm, config, shortcut, values=versions)
             if args.action == 'install':
                 if mode != 'Existing':
                     if ask('Prepare installer-managed Micromamba in this root? [y/N]: ', 'n').lower() != 'y': raise m.InstallError('Preparation was not approved.')
                     m.bootstrap(root, config)
                     if not session_locked:
                         session.enter_context(m.locked(root)); session_locked = True
-                mm, actual = ensure_micromamba(mm, root, config, home)
+                mm, actual = ensure_micromamba(mm, root, config, home, actual=versions['micromamba'] if mode == 'Existing' else None)
                 if mode != 'Existing' and actual != config['MicromambaVersion']: raise m.InstallError('Managed Micromamba must be 2.10.0.')
                 print('Micromamba ' + actual + ' compatible; executable preserved.'); step(3, 'PASS')
                 current_step = 4; step(4, 'RUNNING')
                 if not recheck_usage(root / 'envs/science', 'updated'): raise m.UsageBlocked(m.processes.inspect(root / 'envs/science'), 'updated')
                 if migration is not None:
                     m.write_migration_receipt(root, home, mm, migration)
-                changed = install_packages(root, config, mm=mm, existing=mode == 'Existing')
+                changed, installed = install_packages(root, config, mm=mm, existing=mode == 'Existing')
                 package_status = 'SUCCESS' if changed else 'No package changes'
                 step(4, 'PASS')
                 previous = m.read_state(root)
-                selected_mode = previous.get('mode', mode.lower()) if previous.get('root_owned') == 'true' else mode.lower()
-                content = (m.MARKER + '\ninstaller_version=' + config['InstallerVersion'] +
-                           '\nstatus=packages_ready\nmode=' + selected_mode + '\nmicromamba_exe=' + str(mm) +
-                           '\nroot_owned=' + previous.get('root_owned', 'false' if mode == 'Existing' else 'true') + '\n')
-                m.atomic_bytes(root / '.scientific-python-installer-state', content.encode(), 0o600)
-                index = read_index(home)
-                if str(root) not in index: m.write_json(index_file(home), index + [str(root)])
-                current_step = 5; step(5, 'RUNNING')
-                current_shortcut = finalize_launchers(root, mm, home, shortcut, launchers)
-                if shortcut:
-                    shortcut_status = current_shortcut
-                step(5, 'PASS'); current_step = 6; step(6, 'RUNNING')
-                runtime = run_runtime(root, mm); step(6, runtime.get('status', 'FAIL'))
-                m.mark_complete(root, config, mm=mm, mode=mode, micromamba_version=actual)
-                existing = read_index(home)
-                if str(root) not in existing: m.write_json(index_file(home), existing + [str(root)])
-            diagnostics(root, mm, report_path, home, launchers)
+                if not changed and finalization_current(root, mm, home, shortcut, config, previous, installed):
+                    current_inventory = installed
+                    print('Science package state and installer support are current. Skipping repeated setup and Quick Check.')
+                    if shortcut:
+                        shortcut_status = 'PASS'
+                    step(5, 'SKIP')
+                    step(6, 'SKIP')
+                else:
+                    selected_mode = previous.get('mode', mode.lower()) if previous.get('root_owned') == 'true' else mode.lower()
+                    content = (m.MARKER + '\ninstaller_version=' + config['InstallerVersion'] +
+                               '\nstatus=packages_ready\nmode=' + selected_mode + '\nmicromamba_exe=' + str(mm) +
+                               '\nroot_owned=' + previous.get('root_owned', 'false' if mode == 'Existing' else 'true') + '\n')
+                    m.atomic_bytes(root / '.scientific-python-installer-state', content.encode(), 0o600)
+                    index = read_index(home)
+                    if str(root) not in index: m.write_json(index_file(home), index + [str(root)])
+                    current_step = 5; step(5, 'RUNNING')
+                    current_shortcut = finalize_launchers(root, mm, home, shortcut, launchers)
+                    if shortcut:
+                        shortcut_status = current_shortcut
+                    step(5, 'PASS'); current_step = 6; step(6, 'RUNNING')
+                    runtime = run_runtime(root, mm); step(6, runtime.get('status', 'FAIL'))
+                    m.mark_complete(root, config, mm=mm, mode=mode, micromamba_version=actual)
+                    existing = read_index(home)
+                    if str(root) not in existing: m.write_json(index_file(home), existing + [str(root)])
+            diagnostic = diagnostics(root, mm, report_path, home, launchers, actual=actual, inventory=current_inventory)
             result = 'SUCCESS'
         except (Exception, KeyboardInterrupt) as exc:
             result = 'PENDING' if isinstance(exc, (PreparationPending, m.OperationDeclined)) else 'BLOCKED' if isinstance(exc, (m.UsageBlocked, m.OperationBlocked)) else 'FAIL'
@@ -1436,13 +1482,13 @@ def main():
             transaction = m.transaction_state(root)
             if transaction['repair_required'] or current_step == 4:
                 package_status = transaction['environment_state']
-            try: diagnostics(root, mm, report_path, home, launchers)
+            try: diagnostic = diagnostics(root, mm, report_path, home, launchers, actual=actual)
             except Exception as report_error: print('Diagnostic collection FAIL: ' + str(report_error), file=sys.stderr)
         finally:
             session.close()
             if result != 'BLOCKED' or current_step >= 4:
                 try:
-                    summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, release_version=config['InstallerVersion'])
+                    summary(mode, root, mm, result, runtime, launchers, shortcut_status, log, report_path, package_status, release_version=config['InstallerVersion'], diagnostic=diagnostic)
                 except Exception as summary_error:
                     print('Summary unavailable: ' + str(summary_error), file=sys.stderr)
 

@@ -10,12 +10,12 @@ The qualified Windows OpenCV 5.1 Qt6 build has OpenCL compiled out. Availability
 
 Micromamba 2.10.0 can report a shortcut unlink warning on Ubuntu when the Spyder package post-link has moved its own descriptor to `Menu/spyder-menu.json.bak`. GNOME and XDG Desktop integration is installed separately using the existing Scientific Python launchers. Use Diagnostics and the native exit status to assess an Update. [Micromamba unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp)
 
-RC7 normalizes an attributable 0664 Ubuntu installer lock in place after acquiring it. An active or unsafe lock blocks the operation and identifies the local path and recovery steps. The existing Niobium lock is reserved for the user's normal Update acceptance run. Visual G checks still require an operator's decision. [RC7 verification and pending acceptance](testing.md#094-rc7-verification)
+The user's RC7 run normalized Niobium's attributable 0664 installer lock in place. An active or unsafe lock blocks the operation and identifies the local path and recovery steps. RC8 reached native approval on the same Science environment in a read-only test. Visual G checks still require an operator's decision. [RC8 verification and pending acceptance](testing.md#094-rc8-verification)
 
 ## Configuration and package management
 
-- There is one active configuration per user per platform. Missing defaults and recognized historical defaults are offered for separate approval. Deliberately omitted defaults can be offered again.
-- Removing a request from JSON and uninstalling a package are separate actions. Dependency conflicts and changes are reported by the selected native package manager. Inspect the complete plan before approval.
+- There is one editable `packages.txt` per user per platform. Deliberately omitted ordinary defaults stay omitted. Menu C can restore the defaults on request. Recognized managed defaults can be offered separately for approval.
+- Removing a line from `packages.txt` changes the requested list. Uninstall an installed package through the native package manager and inspect its plan before approval.
 - Check channel compatibility and credentials for any custom channel. Foundation constraints target the supported Python, Spyder, OpenCV and FFmpeg configuration.
 - Native package operations can fail after modifying the environment, for example on cancellation, cache errors, an unavailable archive or full storage. Read the console result and [recovery guidance](package-recovery.md).
 - Installer and bootstrap hashes verify consistency with a trusted source. Obtain the installer from a trusted source.

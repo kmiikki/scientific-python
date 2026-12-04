@@ -113,9 +113,10 @@ class NativeFixture(unittest.TestCase):
         return native
 
     def run_sync(self, config=None, execute=None, **options):
-        return m.sync(self.root, self.config if config is None else config,
-                      mm=self.mm, home=self.home, existing=True,
-                      execute=execute or self.execute('y'), **options)
+        changed, _ = m.sync(self.root, self.config if config is None else config,
+                            mm=self.mm, home=self.home, existing=True,
+                            execute=execute or self.execute('y'), **options)
+        return changed
 
     def test_native_install_update_cancel_and_remove_preserve_other_environments(self):
         self.set_local_native()
@@ -209,30 +210,49 @@ class NativeFixture(unittest.TestCase):
             self.assertEqual({name: digest for name, digest in after.items() if name != history},
                              {name: digest for name, digest in before.items() if name != history})
 
-    def test_compatible_new_versions_and_builds_remain_eligible(self):
-        declared = {m.spec_name(spec): {'name': m.spec_name(spec), 'version': '2.20.57', 'build': 'h_new_4'}
-                    for spec in self.config['ScientificPackages']}
-        declared.update(python={'version': '3.14.20', 'build': 'h_new'}, spyder={'version': '6.3.2.post1'},
-                        opencv={'version': '5.8.0', 'build_string': 'qt6_py314_new_7'},
-                        ffmpeg={'version': '9.4.0.post2', 'build_string': 'gpl_h_new_4'},
-                        python_abi={'version': '3.14', 'build': '7_cp314'})
-        declared['apache-arrow-proc']['build'] = 'cpu'
-        identity = m.check_plan({'success': True}, declared, self.config)
-        self.assertEqual(identity['opencv']['version'], '5.8.0')
-        older = {**declared, 'ffmpeg': {'version': '9.0.0', 'build': 'gpl_earlier_1'}}
-        self.assertEqual(m.check_plan({'success': True}, older, self.config)['ffmpeg']['version'], '9.0.0')
-        incompatible = {**declared, 'opencv': {'version': '5.8.0', 'build': 'qt5_other'}}
-        with self.assertRaisesRegex(m.InstallError, 'Incorrect version or build for opencv'):
-            m.check_plan({'success': True}, incompatible, self.config)
-        tools = {name: {'version': '12.9.200'} for name in (*m.CUDA_DEVELOPMENT, 'cuda-version')}
-        for compiler, sysroot in (('14.5.0', '2.39.1'), ('13.3.0', '2.17')):
-            tools.update({'gxx_linux-64': {'version': compiler}, 'sysroot_linux-64': {'version': sysroot}})
-            m.check_cuda_development(tools)
-        self.assertIn('gxx_linux-64>=6,<15', m.cuda_host_requests())
-        self.assertIn('sysroot_linux-64<2.40', m.cuda_host_requests())
-        tools['gxx_linux-64']['version'] = '15.1'
-        with self.assertRaisesRegex(m.InstallError, 'Incompatible CUDA host toolchain'):
-            m.check_cuda_development(tools)
+    def test_external_package_change_requires_a_new_quick_check(self):
+        self.set_local_native()
+        self.run_sync()
+        with patch.dict(os.environ, {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config')}):
+            m.artifacts(self.root, home=self.home, mm=self.mm)
+            m.write_json(self.root / 'science-runtime.json', {'status': 'PASS'})
+            m.mark_complete(self.root, self.config, home=self.home, mm=self.mm)
+        state = m.read_state(self.root)
+        installed = m.records(self.prefix)
+        self.assertTrue(installer.finalization_current(self.root, self.mm, self.home, None, self.config, state, installed))
+
+        install = m.native_command(self.mm, self.root, self.prefix, 'install', self.config['Channels'])
+        result = subprocess.run(list(map(str, [*install, 'user-extra'])), input='y\n',
+                                env=m.isolated_env(self.root, self.mm, self.home), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        changed, installed = m.sync(self.root, self.config, mm=self.mm, home=self.home, existing=True,
+                                    execute=self.execute('y'))
+        self.assertFalse(changed)
+        self.assertFalse(installer.finalization_current(self.root, self.mm, self.home, None, self.config, state, installed))
+
+    def test_targeted_updates_send_required_matchspecs(self):
+        names = ['ordinary', 'tooling-kit', 'numpy>=2,<3', 'channel::other', "pytorch[build='cuda*']"]
+        expected = ["ordinary[build_number='>=0']", "tooling-kit[build_number='>=0']", *names[2:]]
+        self.assertEqual(m.native_matchspecs(['micromamba', 'update'], names), expected)
+        self.assertEqual(m.native_matchspecs(['micromamba', 'install'], names), names)
+
+    def test_cuda_preview_observes_only_runtime_and_architecture(self):
+        installed = {'cuda-version': {'name': 'cuda-version', 'version': '12.8'},
+                     'cuda-arch': {'name': 'cuda-arch', 'version': '12.0'},
+                     'ordinary': {'name': 'ordinary', 'version': '1'}}
+        plan = {'success': True, 'actions': {
+            'UNLINK': [installed['ordinary'], installed['cuda-version']],
+            'LINK': [{'name': 'cuda-version', 'version': '12.9'}],
+        }}
+        projected = m.proposed_cuda_versions(json.dumps(plan), installed)
+        self.assertEqual(projected, {'cuda-version': {'name': 'cuda-version', 'version': '12.9'},
+                                     'cuda-arch': installed['cuda-arch']})
+        plan['actions']['UNLINK'].append(installed['cuda-arch'])
+        self.assertNotIn('cuda-arch', m.proposed_cuda_versions(json.dumps(plan), installed))
+        with self.assertRaisesRegex(m.InstallError, 'successful CUDA solve'):
+            m.proposed_cuda_versions('{"success":false}', installed)
+        self.assertIn('gxx_linux-64>=6,<15', m.CUDA_129_HOST)
+        self.assertIn('sysroot_linux-64<2.40', m.CUDA_129_HOST)
 
     def test_new_interrupted_prefix_remains_owned_without_runtime_or_final_file(self):
         def interrupted(*_):
@@ -353,7 +373,7 @@ class InstallationUiTests(unittest.TestCase):
                 config = m.science_config.effective(BUNDLE, path=work / 'absent.json')
                 config['InstallerVersion'] = '10.20.300'
 
-                def stop_at_validation(*args):
+                def stop_at_validation(*args, **kwargs):
                     print('Fixture reached Micromamba validation.')
                     raise m.InstallError('Fixture stops before native execution.')
 

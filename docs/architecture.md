@@ -12,6 +12,8 @@ Scientific Python is a Micromamba frontend. Package management belongs to the pa
 - **Ordinary scientific package customization must be simple, discoverable and user-controlled.** Menu C opens a plain package list in the user's existing editor. The native manager still owns installed package state.
 - **Scientific Python must remain robust against normal package ecosystem evolution. A new upstream package version must not, by itself, require a new installer release.** Use validated capabilities and explicit compatibility ranges. Let the platform's solver select versions and builds. An unsatisfiable plan preserves the existing environment.
 - **Tested versions document compatibility evidence. They must not become mandatory version locks without a justified technical reason.** Preserve user constraints and keep package inventories for reproducing specific tests. Verify the supported Python ABI and scientific capabilities such as the Spyder kernel, Qt6 HighGUI and FFmpeg GPL encode/decode. The shared FFmpeg range covers 9.x. A snapshot of exact packages is an optional user choice.
+- **Trust the native package manager to perform package management.** Pass direct requests and compatibility requirements to the native solver. Use its interactive plan and approval. Report installed package coverage through Quick Check and Validation.
+- **Do not perform the same operation twice without a justified technical reason.** Reuse the installed package inventory within one operation when the prefix metadata boundary still matches. Recheck paths and ownership across native execution and other points where the selected target can change. Skip finalization when the package state, verified installer support and earlier Quick Check remain current.
 
 ### Progress and cancellation
 
@@ -37,6 +39,17 @@ The installed Science prefix is separate from the executable directory and the r
 5. Check native completion and the selected prefix, update launchers and other platform components, and run quick functional checks. Run **Validation** separately to exercise deeper database or payload checks and comprehensive functional tests.
 
 Install/update passes the requested specs to the selected package manager and preserves independent user-installed packages. Normal native dependency changes still appear in the plan. Bootstrapping and source integrity checks remain distinct from native per-package integrity verification. The local immutable manifests cover shipped scripts, resources, schema, defaults and bootstrap metadata. They establish byte consistency with a trusted source copy. Active configuration and installation receipts remain editable and outside those manifests.
+
+#### Native solve boundaries
+
+| Operation | Native calls and installer responsibilities |
+|---|---|
+| Ordinary Install/update | One interactive package operation. A targeted Micromamba Update expresses bare package names as required MatchSpecs with the full valid build-number range. The solver handles versions, builds and dependency changes. |
+| CUDA | A read-only native solve chooses a hardware-compatible runtime and determines whether the CEP 46 fallback is needed. The installer reads only the resulting CUDA architecture and runtime identities. Linux uses the selected series to request its host toolchain when needed. A second solve is justified when switching the solver or testing the verified driver minor-compatibility range. The actual solver displays its interactive plan and controls what is applied. |
+| Explicit optional removal | A read-only solve checks the scope of the removal because removing a dependency can remove other requested packages. The user approves the actual native plan. |
+| Quick Check, V and G | They check the installed environment and its functionality. V and G are explicit diagnostic and acceptance actions. |
+
+The detected driver capability and GPU compute capabilities come from distinct NVIDIA queries. Micromamba virtual packages are queried again only if the detected driver capability requires a subprocess override. In the Update path, the package metadata boundary is checked after the CUDA forecast and after the native command. Changed package metadata is reread. Before skipping Linux finalization, verify the installed support and compare the current package and configuration fingerprints with those recorded at successful finalization. [Niobium timing and native call counts](testing.md#niobium-update-performance)
 
 ### Finalization and desktop integration
 

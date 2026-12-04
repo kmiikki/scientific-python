@@ -285,7 +285,7 @@ try {
             $release=Get-ScienceEffectiveRelease
             $ubuntu=Get-Content -LiteralPath (Join-Path $root 'linux/science-installer-release.json') -Raw | ConvertFrom-Json
             Assert-True ($release.InstallerVersion -ceq '0.9.4' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
-            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 4)
+            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 5)
             Assert-True ($release.ScientificPackages -ccontains 'pytorch=*=cpu*')
             Assert-True ((Hash-File $path) -eq $before)
         } finally {$env:LOCALAPPDATA=$previousLocal}

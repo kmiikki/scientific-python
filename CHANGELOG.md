@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4 RC8 development candidate
+
+- Pass Linux and Windows direct requests to targeted Micromamba Update as required MatchSpecs. Keep the native display and approval.
+- Read only the CUDA runtime and architecture from CUDA forecasts. Remove the Linux general package plan checker.
+- Avoid repeated package scans and Linux finalization when the installed support and earlier Quick Check remain current. [RC8 evidence](docs/testing.md#094-rc8-verification)
+
 ## 0.9.4 RC7 development candidate
 
 - Migrate attributable Ubuntu installer locks from 0664 to 0600 under the exclusive lock. Preserve the inode and inherited lock.

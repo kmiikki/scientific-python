@@ -4,7 +4,7 @@ Scientific Python Environment is a menu-driven frontend for Micromamba on Ubuntu
 
 **The installer serves the user, not the other way around.** You own your environment and control its ordinary package requests. Scientific Python handles its installer metadata and leaves package decisions to the native manager.
 
-**0.9.4 RC7 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. **G — Graphical validation** records your visible checks. [Current results](docs/testing.md#094-rc7-verification)
+**0.9.4 RC8 development candidate.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation or when Update changes the environment. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. **G — Graphical validation** records your visible checks. [Current results](docs/testing.md#094-rc8-verification)
 
 [Ubuntu installation](docs/ubuntu-installation.md) · [Windows installation](docs/windows-installation.md) · [Package configuration and manual management](docs/configuration.md) · [Diagnostics and recovery](docs/package-recovery.md) · [Architecture](docs/architecture.md)
 

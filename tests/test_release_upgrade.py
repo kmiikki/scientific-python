@@ -225,8 +225,9 @@ class ReleaseUpgradeTests(unittest.TestCase):
                 (meta / file).write_text(json.dumps(row), encoding='utf-8')
             return 0
 
-        self.assertTrue(manager.sync(root, effective, home=self.work, mm=self.work / 'unused-mm',
-                                     existing=True, execute=execute))
+        changed, _ = manager.sync(root, effective, home=self.work, mm=self.work / 'unused-mm',
+                                  existing=True, execute=execute)
+        self.assertTrue(changed)
         self.assertEqual(len(invoked), 1)
         installed = manager.records(meta.parent).values()
         self.assertEqual(report.coverage(active, config.defaults(ROOT / 'linux'), installed)['status'], 'PASS')
