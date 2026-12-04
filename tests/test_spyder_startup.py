@@ -174,6 +174,20 @@ class SpyderStartupTests(unittest.TestCase):
         self.assertIn('custom = False',(profile/'config/spyder.ini').read_text())
         self.assertIn(str(prefix/'bin/python'),(profile/'config/transient.ini').read_text())
 
+    def test_native_package_activation_skips_spyder_profile_preparation(self):
+        root, prefix, private_home, profile = self.activation_fixture()
+        hook = prefix/'etc/conda/activate.d/scientific-python-spyder.sh'
+        env = dict(os.environ, HOME=str(private_home), CONDA_SHLVL='1', PREFIX=str(prefix),
+                   PKG_NAME='spyder-base', PKG_BUILDNUM='0', SPYDER_CONFDIR='/prior-profile')
+        command = ['bash', '--noprofile', '--norc', '-ec', '. "$1"; printf "%s" "$SPYDER_CONFDIR"', 'hook', hook]
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '/prior-profile', ''))
+        self.assertFalse(profile.exists())
+        del env['PKG_NAME']
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual((result.returncode, result.stdout), (0, str(profile)))
+        self.assertTrue(profile.is_dir())
+
     @unittest.skipUnless(os.environ.get('SCIENCE_TEST_MICROMAMBA') or shutil.which('micromamba') or (Path.home()/'.local/bin/micromamba').is_file(),'Micromamba runtime not available')
     def test_real_micromamba_activation_and_deactivation_in_temporary_root(self):
         import shlex

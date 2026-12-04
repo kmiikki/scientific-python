@@ -155,7 +155,7 @@ def webengine():
         raise RuntimeError('QtWebEngine did not verify the rendered HTML.')
 
 
-def configure_spyder():
+def configure_spyder(*, cache_kernels=True):
     from spyder.config.manager import CONF
     from spyder.api.asyncdispatcher import AsyncDispatcher
     from spyder.plugins.ipythonconsole.widgets import main_widget
@@ -172,6 +172,16 @@ def configure_spyder():
         return {}
 
     main_widget.get_user_environment_variables = private_kernel_environment
+    if not cache_kernels:
+        from spyder.plugins.ipythonconsole.widgets.mixins import CachedKernelMixin
+
+        get_kernel = CachedKernelMixin.get_cached_kernel
+
+        def start_kernel(console, kernel_spec, cache=True):
+            # Use live kernels without a spare that can block in synchronous shutdown.
+            return get_kernel(console, kernel_spec, cache=False)
+
+        CachedKernelMixin.get_cached_kernel = start_kernel
     return CONF
 
 
@@ -181,7 +191,7 @@ def spyder(folder):
     previous_args = sys.argv
     sys.argv = ['spyder', '--new-instance', str(example)]
     try:
-        configure_spyder()
+        configure_spyder(cache_kernels=False)
         from spyder.app.start import main
 
         return main()
@@ -191,7 +201,27 @@ def spyder(folder):
 
 def browser_executable():
     candidates = ['chromium', 'chromium-browser', 'google-chrome', 'microsoft-edge']
-    if os.name == 'nt':
+    if os.name != 'nt':
+        candidates.insert(0, 'firefox')
+        if shutil.which('xdg-settings'):
+            try:
+                result = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
+                                        capture_output=True, text=True, timeout=3)
+                desktop = result.stdout.strip()
+                for name in candidates:
+                    if desktop in (name + '.desktop', f'{name}_{name}.desktop', name + '-stable.desktop'):
+                        candidates.remove(name)
+                        candidates.insert(0, name)
+                        break
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        for name in candidates:
+            snap = Path('/snap/bin') / name
+            found = shutil.which(str(snap)) or shutil.which(name)
+            if found:
+                return found
+        return None
+    else:
         for key in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'):
             if os.environ.get(key):
                 base = Path(os.environ[key])
@@ -200,9 +230,20 @@ def browser_executable():
     return next((found for name in candidates if (found := shutil.which(name))), None)
 
 
+def browser_workspace(executable):
+    if os.name != 'nt' and executable and Path(executable).parent == Path('/snap/bin'):
+        common = Path.home() / 'snap' / Path(executable).name / 'common'
+        # Snap's private /tmp cannot see files created by the host. A first-run
+        # snap may not yet have a common directory. Its home interface can read
+        # a non-hidden temporary directory in the user's home.
+        return common if common.is_dir() else Path.home()
+    return None
+
+
 def browser_example(case, folder, executable):
-    if not executable:
-        raise Unavailable('Chromium, Chrome or Edge is required for the isolated browser window.')
+    progress = {'document': 'FAIL', 'browser': 'NOT TESTED'}
+    stage_file = folder / 'browser-stages.json'
+    write_report(stage_file, progress)
     if case == 'plotly':
         import plotly.graph_objects as go
         path = folder / 'surface.html'
@@ -213,12 +254,30 @@ def browser_example(case, folder, executable):
         reporting = load_neighbor('science_reporting')
         (reporting.pdf_report if case == 'pdf' else reporting.html_report)(folder)
         path = folder / ('report.' + case)
-    command = [executable, '--user-data-dir=' + str(folder / 'browser'), '--no-first-run',
-               '--no-default-browser-check', '--disable-sync', '--disable-extensions',
-               '--disable-background-networking', '--disable-component-update', '--disable-background-mode',
-               '--app=' + path.as_uri()]
+    progress['document'] = 'PASS'
+    if not executable:
+        progress['browser'] = 'SKIP'
+        write_report(stage_file, progress)
+        raise Unavailable('No supported browser for a private window was found.')
+    profile = folder / 'browser'
+    if Path(executable).name == 'firefox':
+        profile.mkdir()
+        (profile / 'user.js').write_text('user_pref("browser.shell.checkDefaultBrowser", false);\n'
+                                         'user_pref("browser.aboutwelcome.enabled", false);\n', encoding='utf-8')
+        command = [executable, '--no-remote', '--profile', str(profile), path.as_uri()]
+    else:
+        command = [executable, '--user-data-dir=' + str(profile), '--no-first-run',
+                   '--no-default-browser-check', '--disable-sync', '--disable-extensions',
+                   '--disable-background-networking', '--disable-component-update', '--disable-background-mode',
+                   '--app=' + path.as_uri()]
+        if os.name != 'nt':
+            command.append('--password-store=basic')  # Private profile. No desktop keyring prompt.
+    progress['browser'] = 'FAIL'
+    write_report(stage_file, progress)
     started = time.monotonic()
     browser = subprocess.Popen(command)
+    progress['browser'] = 'STARTED'
+    write_report(stage_file, progress)
     if os.name == 'nt':
         # The supervisor follows the visible window across launcher handoff.
         return 0
@@ -388,7 +447,7 @@ def run_worker(case, folder, browser):
         command.extend(('--browser', browser))
     if windows:
         command.append('--wait-for-parent')
-    env = isolated_environment(folder)
+    env = None if not windows and case in BROWSER_CASES else isolated_environment(folder)
     with windows_job() if windows else contextlib.nullcontext() as job:
         child = subprocess.Popen(command, cwd=folder, env=env,
                                  stdin=subprocess.PIPE if windows else subprocess.DEVNULL,
@@ -466,7 +525,7 @@ def review(output):
             report['status'] = 'PASS'
         write_report(output, report)
 
-    root = None
+    root = browser_root = None
     active_worker = None
     save()
     try:
@@ -474,6 +533,7 @@ def review(output):
                 and (os.name == 'nt' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))):
             root = Path(tempfile.mkdtemp(prefix='science-graphical-'))
             browser = browser_executable()
+            browser_base = browser_workspace(browser)
             for case, items in CASES.items():
                 for label, instruction in items.items():
                     print(f'{label}. {instruction}', flush=True)
@@ -482,11 +542,14 @@ def review(output):
                     save()
                     continue
                 active_worker = workers[case]
-                folder = root / case
+                if case in BROWSER_CASES and browser_base is not None and browser_root is None:
+                    browser_root = Path(tempfile.mkdtemp(prefix='science-graphical-', dir=browser_base))
+                folder = (browser_root if case in BROWSER_CASES and browser_root else root) / case
                 code = None
                 details = None
                 try:
                     folder.mkdir()
+                    print('Waiting for the test window to close. Press Ctrl+C to stop the review.', flush=True)
                     code = run_worker(case, folder, browser)
                     if code:
                         diagnostic = folder / 'worker-error.json'
@@ -498,17 +561,24 @@ def review(output):
                     status = 'FAIL'
                 else:
                     status = {0: 'PASS', 2: 'SKIP'}.get(code, 'FAIL')
+                finally:
+                    if case in BROWSER_CASES:
+                        with contextlib.suppress(OSError, ValueError):
+                            active_worker.update(json.loads((folder / 'browser-stages.json').read_text(encoding='utf-8')))
                 active_worker.update(status=status, return_code=code, error=details)
+                if active_worker.get('browser') == 'STARTED' and status == 'PASS':
+                    active_worker['browser'] = 'CLOSED'
                 active_worker = None
                 for label in items:
-                    results[label]['automatic'] = 'NOT TESTED' if case == 'spyder' and status == 'PASS' else status
+                    results[label]['automatic'] = ('NOT TESTED' if (case == 'spyder' or case in BROWSER_CASES)
+                                                   and status == 'PASS' else status)
                 save()
                 if status != 'PASS':
                     if details:
                         print(f'{case} {status} ({details["type"]}): {details["message"]}', flush=True)
                     continue
                 for label in items:
-                    prompt = f'Did {label} pass? [y/n/s, Enter leaves unconfirmed] '
+                    prompt = f'Waiting for your answer.\nDid {label} pass? [y/n/s, Enter leaves unconfirmed] '
                     while (answer := input(prompt).strip().lower()) not in ('y', 'n', 's', ''):
                         print('Enter y for pass, n for fail, or s to skip.')
                     results[label]['visual'] = {'y': 'PASS', 'n': 'FAIL'}.get(answer, 'SKIP')
@@ -524,13 +594,15 @@ def review(output):
         report['error'] = error_details(error)
     finally:
         if root is not None:
+            cleanup['status'] = 'PASS'
+        for workspace in (browser_root, root):
+            if workspace is None:
+                continue
             try:
-                remove_workspace(root)
+                remove_workspace(workspace)
             except (OSError, KeyboardInterrupt) as error:
-                cleanup.update(status='FAIL', remaining_directory=str(root), error=error_details(error))
-                print(f'Graphical validation could not remove its temporary directory: {root}', flush=True)
-            else:
-                cleanup['status'] = 'PASS'
+                cleanup.update(status='FAIL', remaining_directory=str(workspace), error=error_details(error))
+                print(f'Graphical validation could not remove its temporary directory: {workspace}', flush=True)
         save()
     print(f'\nGraphical validation: {report["status"]}')
     print(f'{"Check":<27} {"Automatic":<12} Visual')

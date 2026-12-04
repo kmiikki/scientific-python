@@ -1273,6 +1273,8 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
         if fresh and os.path.lexists(receipt_path) and not owned_science(root):
             raise InstallError('Unexpected ownership evidence for the selected prefix. Review Diagnostics.')
         previous_receipt = None if fresh else ownership_json(receipt_path)
+        if not fresh:
+            refresh_spyder_activation(root)
         receipt = claim_prefix(root, prefix, mm, fresh)
         mm_command = [*command, *native_matchspecs(command, requested)]
         if fallback is not None:
@@ -1401,10 +1403,16 @@ def desktop_exec(path):
     return '"' + value + '" %F'
 
 
-def spyder_profile_hook(root, support, active):
+def spyder_profile_hook(root, support, active, *, legacy=False):
     # Micromamba runs deactivate.d with the outgoing CONDA_SHLVL. Popping a
     # stacked environment can re-run activate.d for an already saved level.
     header = '# Scientific Python managed Spyder profile ' + fingerprint(str(root)) + '\n'
+    guard = ''
+    if active and not legacy:
+        # Native package scripts activate the prefix while it is being changed.
+        # They do not use Spyder's interactive user profile.
+        guard = ('if [[ ${PREFIX-} == ' + shlex.quote(str(root / 'envs/science')) +
+                 ' && -n ${PKG_NAME:-} && -n ${PKG_BUILDNUM:-} ]]; then return 0; fi\n')
     slot = '_SCIENCE_SPYDER_' + fingerprint(str(root))[:16] + '_'
     body = """
 case ${CONDA_SHLVL:-} in
@@ -1440,7 +1448,18 @@ esac
 unset "$_science_state" "$_science_value" _science_state _science_value
 """
     body = body.replace('@SLOT@', slot).replace('@MANAGER@', shlex.quote(str(support / 'science-manager.py')))
-    return header + '[ -n "${BASH_VERSION:-}" ] || return 0\n' + body.replace('@ROOT@', shlex.quote(str(root))) + 'unset _science_slot\n'
+    return header + '[ -n "${BASH_VERSION:-}" ] || return 0\n' + guard + body.replace('@ROOT@', shlex.quote(str(root))) + 'unset _science_slot\n'
+
+
+def refresh_spyder_activation(root):
+    hook = root / 'envs/science/etc/conda/activate.d/scientific-python-spyder.sh'
+    support = root / 'share/scientific-python'
+    try:
+        existing, _, _ = safety.read_regular(hook)
+    except (OSError, InstallError):
+        return
+    if existing == spyder_profile_hook(root, support, True, legacy=True).encode():
+        atomic_bytes(hook, spyder_profile_hook(root, support, True).encode(), 0o644)
 
 
 def prepare_spyder_profile(root, home=None):
@@ -1499,7 +1518,8 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
             hook = prefix / 'etc/conda' / group / 'scientific-python-spyder.sh'
             content = spyder_profile_hook(root, support, active).encode()
             safety.plain_path(hook, missing=True)
-            if hook.exists() and safety.read_regular(hook)[0] != content:
+            if hook.exists() and safety.read_regular(hook)[0] not in (
+                    content, spyder_profile_hook(root, support, active, legacy=True).encode()):
                 raise InstallError('Foreign or edited Spyder activation hook is preserved: ' + str(hook))
             hooks.append((hook, content))
             hook = prefix / 'etc/conda' / group / 'scientific-python-cuda-host.sh'

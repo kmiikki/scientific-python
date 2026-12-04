@@ -807,19 +807,13 @@ def graphical_validation(root, mm, output=None):
         env = m.isolated_env(root, mm)
         interactive_desktop = (sys.stdin.isatty() and sys.stdout.isatty()
                                and (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')))
-        env.update(TMPDIR=str(work), TMP=str(work), TEMP=str(work))
-        started = time.monotonic()
-        next_progress = started + 30
-
-        def pulse():
-            nonlocal next_progress
-            now = time.monotonic()
-            if now >= next_progress:
-                print(f'  Graphical review active | elapsed {now - started:.0f} s', flush=True)
-                next_progress = now + 30
+        if 'TMPDIR' in os.environ:
+            env['TMPDIR'] = os.environ['TMPDIR']
+        else:
+            env.pop('TMPDIR', None)
 
         command = validation_command(mm, root, prefix, script, '--prefix', prefix, '--output', run_output)
-        code = m.validation.run_probe(command, env=env, pulse=pulse, interactive=True)
+        code = m.validation.run_probe(command, env=env, interactive=True)
         status, report = validation_report(run_output, code, {
             0: 'PASS', 1: 'FAIL', 2: 'MANUAL VERIFICATION REQUIRED'})
         cleanup = report.get('cleanup')
@@ -1382,7 +1376,6 @@ def main():
                     contextlib.redirect_stderr(Tee(sys.stderr, stream, log_lock)):
                 preflight(mode, root, mm, config, None, validate=True)
                 code = validate_science(root, mm, config, args.output, validation_started)
-                print_installer_heading(config['InstallerVersion'])
         return code
     if args.action == 'remove-science':
         return remove_action(root, mm, home)

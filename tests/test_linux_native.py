@@ -408,5 +408,6 @@ class InstallationUiTests(unittest.TestCase):
                                    else 'The package manager shows the exact resolved target versions before approval.')
                     self.assertIn(instruction, text)
                     heading = 'Scientific Python 10.20.300 (Ubuntu LTS)'
-                    self.assertEqual(text.count(heading + '\n' + '=' * len(heading) + '\n\n'), 2)
+                self.assertEqual(text.count(heading + '\n' + '=' * len(heading) + '\n\n'),
+                                 1 if action == 'validate' else 2)
                 self.assertFalse((root / 'envs/science').exists())

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4 RC9 development candidate
+
+- Open synthetic G documents where Snap browsers can read them. Prefer a supported Linux default browser and retain the desktop environment with a private test profile.
+- Separate browser startup and document generation from user confirmation. Show whether G is waiting for a window to close or for an answer. Run the private Spyder G session without a spare kernel and keep timed progress on automated Validation.
+- Keep Spyder profile preparation out of Linux native package hooks. Refresh the recognized installed activation hook and remove the extra heading after V. [RC9 evidence](docs/testing.md#094-rc9-verification)
+
 ## 0.9.4 RC8 development candidate
 
 - Pass Linux and Windows direct requests to targeted Micromamba Update as required MatchSpecs. Keep the native display and approval.

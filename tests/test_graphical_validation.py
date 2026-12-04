@@ -64,7 +64,7 @@ class GraphicalValidationTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(report['status'], 'FAIL')
             self.assertEqual(report['checks']['Matplotlib QtAgg'], {'automatic': 'PASS', 'visual': 'PASS'})
-            self.assertEqual(report['checks']['Plotly'], {'automatic': 'PASS', 'visual': 'SKIP'})
+            self.assertEqual(report['checks']['Plotly'], {'automatic': 'NOT TESTED', 'visual': 'SKIP'})
             self.assertEqual(report['worker_runs']['plotly']['return_code'], 0)
             self.assertEqual(report['worker_runs']['highgui']['error']['type'], 'TimeoutExpired')
             self.assertIsNone(report['worker_runs']['highgui']['return_code'])
@@ -102,6 +102,23 @@ class GraphicalValidationTests(unittest.TestCase):
               patch.object(graphical.time, 'sleep')):
             with self.assertRaisesRegex(RuntimeError, 'No visible window'):
                 graphical.wait_for_browser(child, set, startup_timeout=1)
+
+    @unittest.skipIf(os.name == 'nt', 'Linux browser environment')
+    def test_linux_snap_workspace_and_native_browser_environment(self):
+        with tempfile.TemporaryDirectory() as name:
+            home = Path(name)
+            common = home / 'snap/firefox/common'
+            common.mkdir(parents=True)
+            executable = '/snap/bin/firefox'
+            with patch.object(graphical.Path, 'home', return_value=home):
+                self.assertEqual(graphical.browser_workspace(executable), common)
+                self.assertIsNone(graphical.browser_workspace('/usr/bin/chromium'))
+            with (patch.object(graphical, 'isolated_environment') as isolated,
+                  patch.object(graphical.subprocess, 'Popen') as launch,
+                  patch.object(graphical.os, 'killpg')):
+                graphical.run_worker('plotly', common, executable)
+            isolated.assert_not_called()
+            self.assertIsNone(launch.call_args.kwargs['env'])
 
     @unittest.skipUnless(os.name == 'nt', 'NTFS sharing semantics')
     def test_cleanup_retries_real_windows_file_lock(self):

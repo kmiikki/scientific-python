@@ -32,17 +32,6 @@ def install_driver(folder, CONF):
     from spyder.app.mainwindow import MainWindow
     from spyder.api.plugins import Plugins
     from spyder.plugins.ipythonconsole.widgets.client import ClientWidget
-    if os.name == 'nt':
-        from spyder.plugins.ipythonconsole.widgets.mixins import CachedKernelMixin
-
-        get_kernel = CachedKernelMixin.get_cached_kernel
-
-        def start_kernel(console, kernel_spec, cache=True):
-            # The private desktop run needs live kernels but no speculative spare.
-            # Spyder can block in the spare kernel's synchronous shutdown on Windows.
-            return get_kernel(console, kernel_spec, cache=False)
-
-        CachedKernelMixin.get_cached_kernel = start_kernel
 
     results = {}
     report = folder / 'results.json'
@@ -185,7 +174,7 @@ def drive(folder, worker_args):
         sys.argv = [str(graphical.__file__), '--worker', 'spyder', *worker_args[1:]]
         return graphical.main()
     sys.argv = ['spyder', '--new-instance']
-    install_driver(folder, graphical.configure_spyder())
+    install_driver(folder, graphical.configure_spyder(cache_kernels=os.name != 'nt'))
     from spyder.app.start import main
 
     return main()

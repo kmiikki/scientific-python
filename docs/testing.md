@@ -1,5 +1,31 @@
 # Testing and acceptance
 
+## 0.9.4 RC9 verification
+
+RC9 starts from `3fcd797e568c05d8d86eea6bf3181c422eeaf70f`. On Ubuntu 26.04.1 LTS with an RTX 5060 Ti, the user completed the RC8 normal Update and its native transaction in 352.2 s. The resulting environment had Python 3.14.10, Spyder 6.1.9, OpenCV 5.1.0 Qt6, FFmpeg 9.1.0 GPL, PyTorch 2.15.0 CUDA 12.9, Triton 3.9.0 and SHAP 0.54.1. V passed in 30.4 s, the seven automated Spyder desktop checks passed, and the USB camera test passed. The Plotly, ReportLab/pypdf and Jinja2 windows failed to load their local files in G. The package versions record the tested environment.
+
+### Native browser content
+
+On the real Niobium desktop, the Snap-Chromium mount namespace could not read a marker in the host's `/tmp`. A Chromium window with a working private profile rendered `ERR_FILE_NOT_FOUND` for the original-style file URI. A successful process start therefore did not establish that the document opened. Unrelated desktop-service denial messages could also appear with a working native browser process. The RC9 browser workers keep the desktop environment and use private profiles. The Snap case creates its documents and profile under the snap's shared user directory and removes them after the browser is closed.
+
+- **Plotly** opened as a rendered 3D surface in the existing Snap-Chromium. A drag on the surface triggered a camera update.
+- **ReportLab and pypdf** opened in the native PDF viewer in Chromium. The rendered four-page report showed the chart, measurements and page navigation.
+- **Jinja2** rendered the title, localized text and Plotly chart. The existing Snap-Firefox, the machine's default browser, also rendered all three documents in separate private profiles on Wayland.
+
+The render tests use synthetic documents and inspect browser content. They do not record user visual approvals. The G report saves generation, browser lifecycle and visual approval as separate observations.
+
+### Interactive Spyder review
+
+G now reports whether it is waiting for window closure or user input. The private Spyder G worker uses the same uncached kernel start path as the Windows automated Spyder test. The native Spyder editor window opened on Niobium and the first confirmation appeared about two seconds after a normal close. The terminal stayed quiet through a 31-second wait. The editor/IPython, Help and Debugger questions appeared individually. A separate interrupted run exercised Ctrl+C at the first confirmation. The reports retained their unconfirmed visual fields and recorded successful workspace cleanup.
+
+### Transaction message and validation
+
+The reported combined phase/executable message appears in the pre-RC2 installed manager's ownership check. Micromamba activates the target prefix before sourcing the Spyder post-link script, which could invoke that installed helper while the prefix is in transition. The logged RC8 native stream does not retain the old receipt value at the moment of the message, so the rejected field is unconfirmed. RC9 skips Spyder user-profile preparation while the native package-script variables identify the selected prefix. It migrates the recognized old activation hook and keeps ownership verification for normal activation. A real Micromamba transaction with a synthetic post-link package verified the refreshed hook and the absence of profile preparation. Spyder's independent `Menu/spyder-menu.json` rename still explains the upstream shortcut unlink warning. [Micromamba package-script environment](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp#L602-L635)
+
+The native V development run used the same Science environment and passed in 26.4 s. It checked 641 package records, 105,148 SHA-256 digests, 26,101 unverified entries and zero differences. Spyder passed all seven automated checks. The separate synchronized PyTorch CUDA calculation and transfers passed. NVCC compiled and ran the `sm_120` kernel, and the separate `compute_120` PTX-only kernel passed JIT and execution. Both kernels verified 16 GPU values.
+
+Menu C displayed the existing ordinary requests, including Numba, from a private copy. The original configuration and package list matched after the test. The regression suite ran 188 tests, with 183 passed and five skips for unavailable platform tools, native Windows or opt-in coverage. Windows keeps its Chromium window and Job Object lifecycle. Physical Windows 11 G and final user-confirmed Linux G remain release acceptance actions.
+
 ## 0.9.4 RC8 verification
 
 RC8 starts from `db57cde5880ceb05b1603e04bcaa938c52db6df0`. The user rejected RC7 on Niobium after its legacy lock migration passed. A captured Micromamba 2.10.0 targeted `update` ran with `--no-allow-uninstall --no-prune-deps --dry-run --json`, 52 MatchSpecs including CUDA constraints, and the conda-forge channel. It returned exit 0 and `success: true`, with 33 LINK and 32 UNLINK actions. The selected Science prefix contained 639 package records, including Numba 0.68.1 and llvmlite 0.50.0. Both the effective package requests and the native command contained the bare `numba` request. The plan listed Numba and llvmlite under UNLINK without replacement LINK records. RC7 correctly recognized a missing direct request. The package transaction stopped before native approval.
@@ -228,7 +254,7 @@ The RC2 task starts from `889711c55b1cd444f7ed15c4813daf62d1e37dc4`. It covers W
 | V — Validation | User starts it from either menu | Automatic package metadata, payload and runtime checks, including video, PDF/HTML generation and a Spyder kernel restart |
 | G — Graphical validation | User starts it from a desktop terminal | Visible Matplotlib QtAgg sine curve, HighGUI image and toolbar, moving OpenCV test image, PyQt5, PySide6, QtWebEngine, Plotly 3D, Spyder editor/IPython, Help and Debugger, and PDF and HTML display |
 
-Use the instructions printed before each window and answer after closing it. The report at `<root>/science-graphical-validation.json` records worker execution, automatic results and user observations. A skipped case remains **SKIP**, and the aggregate stays **MANUAL VERIFICATION REQUIRED** when observations are incomplete. Spyder's editor/kernel, Help and Debugger confirmations in **G** are user observations. The separate [desktop regression](../tests/spyder_desktop_acceptance.py) automates them on an isolated profile. Chromium, Chrome or Edge can display the browser examples with a temporary profile. PySide6 can be skipped when it is absent from the selected prefix.
+Use the instructions printed before each window and answer after closing it. The report at `<root>/science-graphical-validation.json` records worker execution, document creation, browser lifecycle and user observations. A skipped case remains **SKIP**, and the aggregate stays **MANUAL VERIFICATION REQUIRED** when observations are incomplete. Spyder's editor/kernel, Help and Debugger confirmations in **G** are user observations. The separate [desktop regression](../tests/spyder_desktop_acceptance.py) automates them on an isolated profile. Firefox on Linux and Chromium-based browsers can display the browser examples with a temporary profile. PySide6 can be skipped when it is absent from the selected prefix.
 
 ### Native evidence supplied for the starting revision
 

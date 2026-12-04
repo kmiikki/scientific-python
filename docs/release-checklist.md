@@ -4,7 +4,7 @@ GitHub's `main` tracks development. Work from the canonical checkout and its rev
 
 ## Continue development
 
-The current candidate is 0.9.4 RC8, based on `db57cde5880ceb05b1603e04bcaa938c52db6df0`. On Niobium, run `git pull --ff-only origin main` and record `git log -1 --oneline` before testing. [RC8 evidence and remaining checks](testing.md#094-rc8-verification)
+The current candidate is 0.9.4 RC9, based on `3fcd797e568c05d8d86eea6bf3181c422eeaf70f`. On Niobium, run `git pull --ff-only origin main` and record `git log -1 --oneline` before testing. [RC9 evidence and remaining checks](testing.md#094-rc9-verification)
 
 Run **V** and the user-confirmed **G** cases from the extracted Linux bundle in the target desktop session. Retain the RC5 Windows CPU and CUDA evidence and continue the outstanding native Ubuntu cases. Keep raw logs, user data and credentials outside public source. Tagging and a GitHub Release follow practical acceptance.
 
@@ -22,7 +22,7 @@ Run from the updated Git checkout with Python 3, Bash, Git, Tar and GNU `sha256s
 
 ```bash
 mkdir -p reports
-output=$(mktemp -d "$PWD/reports/0.9.4-rc8.XXXXXX")
+output=$(mktemp -d "$PWD/reports/0.9.4-rc9.XXXXXX")
 (
   set -e -o pipefail
   source_root=$(mktemp -d)
@@ -31,16 +31,16 @@ output=$(mktemp -d "$PWD/reports/0.9.4-rc8.XXXXXX")
   cd "$source_root"
   python3 -B tools/audit_release.py
   python3 -B tools/build_distributions.py "$output"
-  python3 -B tools/build_distributions.py "$output" --candidate rc8
+  python3 -B tools/build_distributions.py "$output" --candidate rc9
 )
 ```
 
-The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`, including the automated Spyder desktop driver and Windows CUDA validation helper. The complete `scientific-python-0.9.4-rc8.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
+The installer archives are `scientific-python-v0.9.4-linux.zip` and `scientific-python-v0.9.4-windows.zip`. Each includes the selected installer and `shared/`, including the automated Spyder desktop driver and Windows CUDA validation helper. The complete `scientific-python-0.9.4-rc9.zip` includes both installers, the docs, regression tests and maintainer tools. The builder writes a `.zip.sha256` alongside every archive. For a source change, run `python3 -B tools/refresh_integrity.py` and `python3 -B tools/audit_release.py --refresh-source` before committing and rebuilding.
 
 ```bash
 (
   cd "$output" || exit 1
-  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc8.zip; do
+  for archive in scientific-python-v0.9.4-linux.zip scientific-python-v0.9.4-windows.zip scientific-python-0.9.4-rc9.zip; do
     python3 -B -m zipfile -t "$archive" || exit 1
     sha256sum -c "$archive.sha256" || exit 1
   done
@@ -57,8 +57,9 @@ Track Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Windows 11 / Windows PowerShell 5.1
 - Run a normal update and a no-change update on the same prefix. On Niobium, use normal Update and compare the native approval boundary with the RC8 evidence. Legacy 0664 lock migration is covered by the RC7 fixture and the user’s actual RC7 run. Exercise menu C and a change to an ordinary request. Verify that manually added packages and custom constraints survive. Review and decline a native plan, then repeat and approve. Add and remove an optional package.
 - Keep a sentinel environment in the selected root. Test interrupted creation and Update in disposable targets, selected-prefix removal, executable protection and separately approved Total Remove.
 - Verify the launcher and run **D — Diagnostics**, **V — Validation** and **G — Graphical validation**. Record the visible Spyder editor, IPython kernel, Debugger, QtWebEngine Help, Matplotlib, HighGUI, Plotly, PDF and HTML results. Check the FFmpeg encode/decode outcome in Validation. Use synthetic input throughout.
+- In **G**, verify the rendered Plotly surface, PDF pages and HTML report with the installed browser. Rotate the surface, then close each private window. Wait at a confirmation prompt and check that the terminal remains quiet. Interrupt a separate run and verify that earlier answers and cleanup survive. On Ubuntu include the usual default browser and the installed Snap browser when available. On Windows check that a separate browser window stays open through the test.
 - Verify CPU or No PyTorch. Where suitable NVIDIA hardware is available, check the selected PyTorch CUDA build, synchronized GPU execution, native NVCC output and PTX JIT. Record the driver, device capability, compiler and Windows SDK where applicable. On Windows, run **V** from normal Windows PowerShell 5.1. Check that `where.exe cl` and persistent PATH retain their pre-test state. With an absent SDK or MSVC, check that PyTorch and the remaining validation pass while the CUDA development tests report **BLOCKED**.
 - On Windows, exercise Home and Safe, Unicode account/path cases supported by the installed tools, real NTFS rights and the Long Path UAC flow with a separate administrator. Verify the generated LongPathsEnabled command returns control to the original user's installer. Verify the root before and after elevation and access to a neighboring Safe environment. Use the user's OneDrive-managed Documents and Desktop to check the hook, **L — Repair Spyder launchers** and a real shortcut launch. Check that the selected Science starts with stock activation and record the OpenCL fields. Approve an incomplete-legacy move only in a disposable test root. Time fresh installation with normal Windows security and indexing settings.
 - On Ubuntu, verify GNOME and the Desktop shortcut in the logged-in user session. Review and record the ownership receipt phase and whether its executable path is absolute if the ownership error recurs. Confirm the results of an Update that changes the Spyder package. Where the previously documented font issue is relevant, follow the controlled [Fontconfig procedure](package-recovery.md#spyder-text-layout-failure-after-a-linux-upgrade).
 
-Use **PASS**, **FAIL**, **SKIP**, **BLOCKED**, **NOT TESTED**, **INTERRUPTED** or **MANUAL VERIFICATION REQUIRED** and record the tested platform and evidence. Qualify each native desktop separately from solver, portable PowerShell and synthetic fixture results. [Current results](testing.md#094-rc8-verification)
+Use **PASS**, **FAIL**, **SKIP**, **BLOCKED**, **NOT TESTED**, **INTERRUPTED** or **MANUAL VERIFICATION REQUIRED** and record the tested platform and evidence. Qualify each native desktop separately from solver, portable PowerShell and synthetic fixture results. [Current results](testing.md#094-rc9-verification)
