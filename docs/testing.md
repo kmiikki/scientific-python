@@ -4,6 +4,8 @@
 
 0.9.5 finalizes the user-accepted 0.9.4 RC9 implementation at `3fdc5c2bd1c88da2a0f3e3c0a29cb38bd4dc09af`. The 0.9.4 series remains development history.
 
+**Release status: PENDING ACCEPTANCE.** The version transition, regressions, integrity audits and reproducible builds passed. Confirmed publication blockers: none known. The remaining items are targeted practical acceptance and the maintainer's final publication approval. [Release policy and required checks](release-checklist.md#release-acceptance-policy)
+
 ### User acceptance on Niobium
 
 On 2026-12-04 the user tested RC9 on Ubuntu 26.04.1 LTS with GNOME, Wayland and an NVIDIA RTX 5060 Ti. Menu **1 — Install/update**, menu **2 — Remove Spyder settings**, **U — USB Camera Test**, **V — Validation**, **G — Graphical validation** and graphical workspace cleanup all passed.
@@ -31,9 +33,21 @@ The user's G report passed all 12 visual checks with successful workspace cleanu
 - The Windows transition fixture exercised a completed RC9 installation state. The portable PowerShell run verified one ordinary Update and one support refresh with unchanged package identities and prefix ownership. It also parsed the Windows scripts and passed all ten applicable fixture scripts. Windows PowerShell 5.1 and native NTFS and desktop behavior remain separate checks.
 - Python discovery ran 188 tests with 184 passes and four skips. The skips cover Windows Job Object cancellation, NTFS sharing, the opt-in Windows browser desktop test and the opt-in Linux Qt/Fontconfig test. The source and platform integrity audits passed. The stable ZIPs can be built from the committed source using the [release checklist](release-checklist.md#build-and-verify-local-zips).
 
+### Applicability of earlier evidence
+
+The 0.9.5 preparation commit `2058213160fcf3aead1e9f5fccfe06e2ef7408a0` changed the installer version fields, documentation, release tools and test expectations. The accepted RC9 runtime sources, package policy and validation paths carried forward. The policy correction changes documentation and the source manifest. Direct 0.9.5 evidence covers the isolated version transition, regression suites and archives. Platform acceptance below retains the original test version and scope.
+
+| Earlier evidence | Applicability and verification still needed |
+|---|---|
+| Niobium, Ubuntu 26.04.1, RC9, 2026-12-04 | Inherit the accepted user runs above for the same desktop, installed profile and RC9 runtime. The RC9 development run also verified Snap-Chromium and Snap-Firefox, PyTorch 2.15.0 with CUDA 12.9, NVCC and PTX JIT, 641 records with zero differences and seven automated Spyder desktop groups. The package-list editor used in development was a fixture or private copy. Check the real C editor and an in-place transition smoke together. |
+| Iridium, Ubuntu, RC5 and RC6 | RC5's inventory and payload evidence stays valid for that prefix. V and G failed at runtime launch. RC6 corrected the Micromamba wrapper and verified it on Niobium. Iridium still needs V and selected G content and closure checks on its own desktop. |
+| Ubuntu 24.04 LTS, v0.9.2 and earlier, x86-64 | Earlier native fresh installs with and without CUDA, launchers, removal and camera evidence apply to their tested workflows. RC7 changed JSON-to-text initialization and lock handling, RC8 reduced solver duplication and revised native Update requests, and RC9 changed Linux browser handling and the Spyder activation hook. One current 24.04 fresh install and desktop V/G run covers the distinct first-run and desktop gap. The Niobium acceptance and isolated native transition cover the normal Linux Update path. |
+| Windows 11, RC3 | The native default install linked all 45 direct requests in an isolated Science layout. The user's 12 visual G checks and the separate Edge window isolation and cleanup evidence remain valid for RC3. Windows preparation and the regular native create path carried forward. First-run list creation is covered by the 0.9.5 configuration fixtures. RC9 retains the Windows Chromium and Job Object path and changes shared report stages, prompts, cleanup and the private Spyder G start. Retest the shared changes with one native Windows G run. |
+| HP Pro Mini and HP Z, Windows 11, RC5, 2026-12-03 | Inherit CPU and CUDA V results, the seven automated Spyder checks on both systems, the Pro Mini's ordinary Spyder and no-change Update result, and HP Z's CUDA compiler, NVCC and PTX JIT evidence. The CUDA compiler probe and Conda fallback implementation are unchanged. RC7 changed package-list migration, path preflight and effective request coverage. RC8 changed bare MatchSpecs for targeted Update and the CUDA preview handling. Refresh current native Update and V on each profile. The RC9 shared Spyder changes preserve the existing Windows V no-spare-kernel behavior. |
+
 ### Outstanding native acceptance
 
-Windows 11 graphical validation, the remaining native Windows PowerShell 5.1 layout and integration checks, Ubuntu 24.04 and Iridium acceptance, and the user-level C workflow where applicable remain open. The user's historical [Windows RC3 visual checks](#094-rc3-verification) and [Windows RC5 evidence](#094-rc5-verification) retain their original scope. [Publication gates](release-checklist.md#native-acceptance-checklist)
+The [five-system matrix](release-checklist.md#native-acceptance-checklist) records the current Windows CPU and CUDA checks, Iridium, Ubuntu 24.04 and the two real C workflows. These checks are outstanding for the selected 0.9.5 artifacts. Use the [required 0.9.5 checks](release-checklist.md#required-095-checks) to record results. Keep [extended qualification](release-checklist.md#optional-extended-qualification), such as exceptional paths and permissions, recovery and destructive operations, in its own scope. The previous [Windows RC3 visual checks](#094-rc3-verification) and [physical Windows RC5 evidence](#physical-windows-rc5-acceptance-on-2026-12-03) retain their original labels.
 
 ## 0.9.4 RC9 verification
 

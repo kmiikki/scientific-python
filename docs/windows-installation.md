@@ -56,4 +56,4 @@ Read the full inventory and check the exact selected NTFS directory and its regi
 
 ## Windows acceptance
 
-The Windows 11 installer needs native acceptance under Windows PowerShell 5.1, including Home/Safe, UAC, actual NTFS rights and launchers. See the [native checklist](release-checklist.md#native-acceptance-checklist). The earlier Windows timing failures and limits are documented separately. [Windows 0.9.3 timing](windows-update-recovery-performance.md)
+Run the targeted Windows 11 acceptance checks in Windows PowerShell 5.1. The release checklist also tracks Home/Safe, UAC and NTFS variants as extended qualification. The earlier Windows timing failures and limits are documented separately. [Required checks](release-checklist.md#required-095-checks) · [Extended qualification](release-checklist.md#optional-extended-qualification) · [Windows 0.9.3 timing](windows-update-recovery-performance.md)

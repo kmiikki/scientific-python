@@ -2,7 +2,7 @@
 
 ## Platform acceptance
 
-Scientific Python 0.9.5 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. The user accepted G on Niobium. Native Windows 11 G and remaining layout and integration checks, Ubuntu 24.04 and Iridium checks, and user-level C acceptance remain open. Earlier results establish behavior for their tested releases and machines. [Current results and historical scope](testing.md#095-verification)
+Scientific Python 0.9.5 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. The user accepted G on Niobium. Targeted practical acceptance remains on the Windows CPU and CUDA profiles, Ubuntu 24.04, Iridium and the real C workflows. Layout, permissions and recovery variants have separate qualification coverage. Earlier results establish behavior for their tested releases and machines. [Current results](testing.md#095-verification) · [Required checks](release-checklist.md#required-095-checks)
 
 Windows Unicode paths, the Home/Safe and UAC flows and launch from the synced desktop have separate acceptance cases in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
 
