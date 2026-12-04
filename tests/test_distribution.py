@@ -4,7 +4,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -23,9 +22,9 @@ def load(name, path):
 
 
 class DistributionTests(unittest.TestCase):
-    def test_candidate_audit_rejects_stale_label_and_wrong_heading(self):
+    def test_release_audit_rejects_stale_label_and_wrong_heading(self):
         auditor = load('distribution_audit', ROOT / 'tools/audit_release.py')
-        self.assertEqual(auditor.candidate_documentation(ROOT), [])
+        self.assertEqual(auditor.release_documentation(ROOT), [])
         paths = ('README.md', 'docs/testing.md', 'docs/release-checklist.md', 'CHANGELOG.md',
                  'linux/science-installer-release.json', 'windows/science-installer-release.json')
         with tempfile.TemporaryDirectory() as name:
@@ -36,13 +35,13 @@ class DistributionTests(unittest.TestCase):
                 target.write_bytes((ROOT / relative).read_bytes())
             readme = project / 'README.md'
             current = readme.read_text()
-            previous = re.sub(r'RC[1-9]\d* development candidate', 'RC999 development candidate', current)
-            readme.write_text(re.sub(r'#\d+-rc\d+-verification', '#094-rc1-verification', previous))
-            errors = auditor.candidate_documentation(project)
-            self.assertIn('README candidate must match the latest testing section', errors)
+            previous = current.replace('0.9.5 stable.', '0.9.4 RC9 development candidate.')
+            readme.write_text(previous.replace('#095-verification', '#094-rc9-verification'))
+            errors = auditor.release_documentation(project)
+            self.assertIn('README stable version must match the latest testing section', errors)
             self.assertIn('README Current results must link to the current testing heading', errors)
-            readme.write_text(re.sub(r'#\d+-rc\d+-verification', '#missing', current))
-            self.assertEqual(auditor.candidate_documentation(project),
+            readme.write_text(current.replace('#095-verification', '#missing'))
+            self.assertEqual(auditor.release_documentation(project),
                              ['README Current results must link to the current testing heading'])
 
     def test_graphical_validation_with_no_terminal_records_only_skips(self):
@@ -99,7 +98,7 @@ class DistributionTests(unittest.TestCase):
             subprocess.run([sys.executable, '-B', str(ROOT / 'tools/build_distributions.py'), directory],
                            check=True, capture_output=True, text=True, timeout=45)
             for platform, launcher in [('linux', '07-test-usb-camera.sh'), ('windows', '07-TEST-USB-CAMERA.cmd')]:
-                name = f'scientific-python-v0.9.4-{platform}'
+                name = f'scientific-python-v0.9.5-{platform}'
                 digest = hashlib.sha256((temp / (name + '.zip')).read_bytes()).hexdigest()
                 self.assertEqual((temp / (name + '.zip.sha256')).read_text(), f'{digest}  {name}.zip\n')
                 with ZipFile(temp / (name + '.zip')) as archive:
@@ -120,16 +119,24 @@ class DistributionTests(unittest.TestCase):
                     archive.extractall(temp)
                 bundle = temp / name / platform
                 meta = json.loads((bundle / 'science-installer-release.json').read_text())
-                self.assertEqual(meta['InstallerVersion'], '0.9.4')
+                self.assertEqual(meta['InstallerVersion'], '0.9.5')
                 for line in (bundle / 'SHA256SUMS.txt').read_text().splitlines():
                     digest, entry = line.split('  ', 1)
                     path = (bundle.parent if entry.startswith('shared/') else bundle) / entry
                     self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest, entry)
+            name = 'scientific-python-0.9.5'
+            complete = temp / f'{name}.zip'
+            digest = hashlib.sha256(complete.read_bytes()).hexdigest()
+            self.assertEqual(complete.with_suffix('.zip.sha256').read_text(), f'{digest}  {complete.name}\n')
+            with ZipFile(complete) as archive:
+                self.assertIsNone(archive.testzip())
+                for entry in ('linux/00-menu.sh', 'windows/00-menu.ps1', 'docs/testing.md', 'SOURCE-SHA256SUMS.txt'):
+                    self.assertIn(f'{name}/{entry}', archive.namelist())
             if os.name == 'posix':
-                menu = temp / 'scientific-python-v0.9.4-linux/linux/00-menu.sh'
+                menu = temp / 'scientific-python-v0.9.5-linux/linux/00-menu.sh'
                 run = subprocess.run(['bash', menu], input='q\n', capture_output=True, text=True, timeout=20)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                header = 'Scientific Python 0.9.4 (Ubuntu LTS)'
+                header = 'Scientific Python 0.9.5 (Ubuntu LTS)'
                 self.assertEqual(run.stdout.splitlines()[1:5],
                                  [header, '=' * len(header), '', '1  Install/update Scientific Python'])
                 self.assertIn('U  USB Camera Test (optional)', run.stdout)
@@ -165,7 +172,7 @@ class DistributionTests(unittest.TestCase):
             path = Path(directory) / 'science-release.json'
             path.write_bytes(existing)
             value = config.effective(ROOT / 'linux', path)
-            self.assertEqual(value['InstallerVersion'], '0.9.4')
+            self.assertEqual(value['InstallerVersion'], '0.9.5')
             self.assertEqual(value['ScientificPackages'], package_config['ScientificPackages'])
             self.assertEqual(path.read_bytes(), existing)
             self.assertEqual(value['SchemaVersion'], 1)

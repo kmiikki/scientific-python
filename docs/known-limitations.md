@@ -2,7 +2,7 @@
 
 ## Platform acceptance
 
-Scientific Python 0.9.4 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. Physical Windows installation, UAC, NTFS and GUI acceptance, and the full native Ubuntu acceptance runs are separate from synthetic and portable development tests. Earlier releases' results establish behavior only for the tested releases and machines. [Current results and historical scope](testing.md)
+Scientific Python 0.9.5 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. The user accepted G on Niobium. Native Windows 11 G and remaining layout and integration checks, Ubuntu 24.04 and Iridium checks, and user-level C acceptance remain open. Earlier results establish behavior for their tested releases and machines. [Current results and historical scope](testing.md#095-verification)
 
 Windows Unicode paths, the Home/Safe and UAC flows and launch from the synced desktop have separate acceptance cases in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
 
@@ -10,7 +10,7 @@ The qualified Windows OpenCV 5.1 Qt6 build has OpenCL compiled out. Availability
 
 Micromamba 2.10.0 can report a shortcut unlink warning on Ubuntu when the Spyder package post-link has moved its own descriptor to `Menu/spyder-menu.json.bak`. GNOME and XDG Desktop integration is installed separately using the existing Scientific Python launchers. Use Diagnostics and the native exit status to assess an Update. [Micromamba unlink implementation](https://github.com/mamba-org/mamba/blob/2.10.0/libmamba/src/core/link.cpp)
 
-The user's RC7 run normalized Niobium's attributable 0664 installer lock in place. An active or unsafe lock blocks the operation and identifies the local path and recovery steps. The user completed the RC8 native Update and V on Niobium. Visual G checks still require an operator's decision. [RC9 verification and pending acceptance](testing.md#094-rc9-verification)
+The user's RC7 run normalized Niobium's attributable 0664 installer lock in place. An active or unsafe lock blocks the operation and identifies the local path and recovery steps. The user completed the RC8 native Update and V and the RC9 graphical review on Niobium. Visual G checks still require an operator's decision on each tested desktop. [Niobium acceptance](testing.md#user-acceptance-on-niobium)
 
 ## Configuration and package management
 

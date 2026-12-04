@@ -17,6 +17,8 @@ For an existing installation, retain its layout and validate the existing config
 
 ## Install or update
 
+To move an existing installation to 0.9.5, start the new installer in the original user's session and retain the existing Home or Safe layout. Installer support can be refreshed in place. The selected native package manager presents and confirms any package changes.
+
 The installer checks the executable and selected prefix, reads the active configuration and offers any compatible release-default changes separately. A fresh install uses the full accepted request list. Select **No PyTorch**, **PyTorch CPU** or **PyTorch NVIDIA CUDA** when prompted. Use **O — Configure optional packages and install/update** to change that profile later. Inside **O**, use the PyTorch removal action to review the explicit native package plan. The installer records the removed requests after confirming that the approved native removal completed. [PyTorch selection and CUDA requirements](configuration.md#optional-pytorch)
 
 Read the native package manager's actual proposed changes before approving. Review versions, builds and removals. During installation, the package manager displays its native download and transaction progress using the normal package cache. Leave the console open until installer finalization and quick checks complete. Keep your usual Windows security and indexing settings. If an operation is interrupted, look at [recovery](package-recovery.md) before retrying.

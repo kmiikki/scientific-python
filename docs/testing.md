@@ -1,5 +1,40 @@
 # Testing and acceptance
 
+## 0.9.5 verification
+
+0.9.5 finalizes the user-accepted 0.9.4 RC9 implementation at `3fdc5c2bd1c88da2a0f3e3c0a29cb38bd4dc09af`. The 0.9.4 series remains development history.
+
+### User acceptance on Niobium
+
+On 2026-12-04 the user tested RC9 on Ubuntu 26.04.1 LTS with GNOME, Wayland and an NVIDIA RTX 5060 Ti. Menu **1 — Install/update**, menu **2 — Remove Spyder settings**, **U — USB Camera Test**, **V — Validation**, **G — Graphical validation** and graphical workspace cleanup all passed.
+
+| Check | Automatic | Visual |
+|---|---|---|
+| Matplotlib QtAgg | PASS | PASS |
+| OpenCV HighGUI | PASS | PASS |
+| OpenCV Video | PASS | PASS |
+| PyQt5 | PASS | PASS |
+| PySide6 | PASS | PASS |
+| QtWebEngine | PASS | PASS |
+| Plotly | NOT TESTED | PASS |
+| Spyder editor and IPython | NOT TESTED | PASS |
+| Spyder Help | NOT TESTED | PASS |
+| Spyder Debugger | NOT TESTED | PASS |
+| ReportLab and pypdf | NOT TESTED | PASS |
+| Jinja2 | NOT TESTED | PASS |
+
+The user's G report passed all 12 visual checks with successful workspace cleanup. Automatic status describes G's own checks. The seven automated Spyder desktop checks are separate V evidence. The RC8 browser failure was resolved on the accepted desktop. [RC9 development evidence](#094-rc9-verification)
+
+### Version transition and release checks
+
+- An isolated Ubuntu test used the RC9 source to create an owned prefix with a real Micromamba 2.10.0 transaction, a local test channel, a custom constraint, an omitted default and an independently installed package. The 0.9.5 normal Update applied no package changes and refreshed installed support once. A repeat Update skipped finalization. The package records, ownership, neighboring environment and saved requests matched before and after the transition. Quick Check was simulated in this fixture. The previous native runtime and desktop results are recorded below.
+- The Windows transition fixture exercised a completed RC9 installation state. The portable PowerShell run verified one ordinary Update and one support refresh with unchanged package identities and prefix ownership. It also parsed the Windows scripts and passed all ten applicable fixture scripts. Windows PowerShell 5.1 and native NTFS and desktop behavior remain separate checks.
+- Python discovery ran 188 tests with 184 passes and four skips. The skips cover Windows Job Object cancellation, NTFS sharing, the opt-in Windows browser desktop test and the opt-in Linux Qt/Fontconfig test. The source and platform integrity audits passed. The stable ZIPs can be built from the committed source using the [release checklist](release-checklist.md#build-and-verify-local-zips).
+
+### Outstanding native acceptance
+
+Windows 11 graphical validation, the remaining native Windows PowerShell 5.1 layout and integration checks, Ubuntu 24.04 and Iridium acceptance, and the user-level C workflow where applicable remain open. The user's historical [Windows RC3 visual checks](#094-rc3-verification) and [Windows RC5 evidence](#094-rc5-verification) retain their original scope. [Publication gates](release-checklist.md#native-acceptance-checklist)
+
 ## 0.9.4 RC9 verification
 
 RC9 starts from `3fcd797e568c05d8d86eea6bf3181c422eeaf70f`. On Ubuntu 26.04.1 LTS with an RTX 5060 Ti, the user completed the RC8 normal Update and its native transaction in 352.2 s. The resulting environment had Python 3.14.10, Spyder 6.1.9, OpenCV 5.1.0 Qt6, FFmpeg 9.1.0 GPL, PyTorch 2.15.0 CUDA 12.9, Triton 3.9.0 and SHAP 0.54.1. V passed in 30.4 s, the seven automated Spyder desktop checks passed, and the USB camera test passed. The Plotly, ReportLab/pypdf and Jinja2 windows failed to load their local files in G. The package versions record the tested environment.
@@ -24,7 +59,7 @@ The reported combined phase/executable message appears in the pre-RC2 installed 
 
 The native V development run used the same Science environment and passed in 26.4 s. It checked 641 package records, 105,148 SHA-256 digests, 26,101 unverified entries and zero differences. Spyder passed all seven automated checks. The separate synchronized PyTorch CUDA calculation and transfers passed. NVCC compiled and ran the `sm_120` kernel, and the separate `compute_120` PTX-only kernel passed JIT and execution. Both kernels verified 16 GPU values.
 
-Menu C displayed the existing ordinary requests, including Numba, from a private copy. The original configuration and package list matched after the test. The regression suite ran 188 tests, with 183 passed and five skips for unavailable platform tools, native Windows or opt-in coverage. Windows keeps its Chromium window and Job Object lifecycle. Physical Windows 11 G and final user-confirmed Linux G remain release acceptance actions.
+Menu C displayed the existing ordinary requests, including Numba, from a private copy. The original configuration and package list matched after the test. The regression suite ran 188 tests, with 183 passed and five skips for unavailable platform tools, native Windows or opt-in coverage. Windows keeps its Chromium window and Job Object lifecycle. The later [Niobium user acceptance](#user-acceptance-on-niobium) and the [outstanding native checks](#outstanding-native-acceptance) are recorded separately.
 
 ## 0.9.4 RC8 verification
 

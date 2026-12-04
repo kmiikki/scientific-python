@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build verified local installer ZIPs for Ubuntu and Windows."""
+"""Build verified Ubuntu, Windows and complete release ZIPs."""
 import argparse
 import json
 from pathlib import Path
@@ -43,47 +43,26 @@ def build(root, output):
     output.mkdir(parents=True, exist_ok=True)
     files = [path.relative_to(root) for path in public_files(root)]
     archives = []
-    for platform in PLATFORMS:
-        name = f'scientific-python-v{version}-{platform}'
+    bundles = [(f'scientific-python-v{version}-{platform}', platform) for platform in PLATFORMS]
+    bundles.append((f'scientific-python-{version}', None))
+    for name, platform in bundles:
         path = output / (name + '.zip')
         with ZipFile(path, 'x', ZIP_DEFLATED) as archive:
             for entry in files:
-                if entry.parts[0] in (platform, 'shared', 'LICENSE', 'THIRD_PARTY_NOTICES.md'):
+                if platform is None or entry.parts[0] in (platform, 'shared', 'LICENSE', 'THIRD_PARTY_NOTICES.md'):
                     write_entry(archive, root, root / entry, name)
         write_checksum(path)
         archives.append(path)
     return archives
 
 
-def build_candidate(root, output, candidate):
-    """Package one standalone cross-platform candidate from the audited public tree."""
-    if not re.fullmatch(r'rc[1-9][0-9]*', candidate):
-        raise ValueError('Use a candidate identifier such as rc1.')
-    checks = audit(root)
-    if not checks['pass']:
-        raise ValueError('\n'.join(checks['errors']))
-    output.mkdir(parents=True, exist_ok=True)
-    name = f'scientific-python-{release_version(root)}-{candidate}'
-    path = output / (name + '.zip')
-    entries = public_files(root)
-    with ZipFile(path, 'x', ZIP_DEFLATED) as archive:
-        for entry in entries:
-            write_entry(archive, root, entry, name)
-    write_checksum(path)
-    return path
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path, help='Directory for the two local ZIP archives.')
-    parser.add_argument('--candidate', metavar='rc1', help='Build a complete cross-platform release candidate.')
+    parser.add_argument('output', type=Path, help='Directory for the three release archives and checksums.')
     args = parser.parse_args()
     try:
-        if args.candidate:
-            print(build_candidate(ROOT, args.output, args.candidate))
-        else:
-            for path in build(ROOT, args.output):
-                print(path)
+        for path in build(ROOT, args.output):
+            print(path)
     except (OSError, ValueError) as error:
         parser.exit(1, str(error) + '\n')
     return 0

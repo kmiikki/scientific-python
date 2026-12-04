@@ -23,6 +23,8 @@ Review the displayed executable, root and `envs/science` prefix. Micromamba's ro
 
 ## Install or update
 
+To move an existing installation to 0.9.5, start the new installer and select the existing Micromamba root. Installer support can be refreshed in place. Micromamba proposes package changes through the normal Update flow and requests approval when changes are needed.
+
 The installer reads or migrates the active package configuration. A clean default installation requests all 45 direct packages, including ReportLab, pypdf and Jinja2. If newer release defaults are offered for your existing configuration, choose whether to incorporate them before the package manager runs. A configuration that cannot safely be associated with an older Science installation needs review before update. [Configuration and migration](configuration.md)
 
 A fresh installation offers **No PyTorch**, **PyTorch CPU** and **PyTorch NVIDIA CUDA**. Choose **O — Configure optional packages and install/update** to change the selection later. Within **O**, use **R — Remove optional PyTorch packages** to review their native removal. If the solver would also remove another package, the installer stops and leaves the existing selection available for review. [PyTorch selection and CUDA compatibility](configuration.md#optional-pytorch)
@@ -53,4 +55,4 @@ Read the entire inventory and verify the exact selected root and its registratio
 
 ## Ubuntu acceptance
 
-See the [0.9.4 verification status](testing.md#094-development-verification) and [manual checklist](release-checklist.md#native-acceptance-checklist). For the separate Ubuntu Fontconfig issue and single-cache repair, see [Fontconfig recovery](package-recovery.md#spyder-text-layout-failure-after-a-linux-upgrade).
+See the [0.9.5 verification status](testing.md#095-verification) and [native checklist](release-checklist.md#native-acceptance-checklist). For the separate Ubuntu Fontconfig issue and single-cache repair, see [Fontconfig recovery](package-recovery.md#spyder-text-layout-failure-after-a-linux-upgrade).

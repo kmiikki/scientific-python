@@ -2,6 +2,8 @@
 
 ## Implemented design
 
+Scientific Python 0.9.5 uses the accepted 0.9.4 RC9 implementation. The product version identifies the installer and its support files. Existing environment ownership, configuration schemas and native solver requirements carry forward. [Release verification](testing.md#095-verification)
+
 **The installer serves the user, not the other way around.**
 
 Scientific Python is a Micromamba frontend. Package management belongs to the package manager. **The installer exists to reduce complexity for the user, not to introduce additional complexity.** Use sensible defaults, automatic recovery for verified installer artifacts and transparent native decisions.

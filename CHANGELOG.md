@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.5
+
+- Finalize the accepted 0.9.4 RC9 implementation as the stable 0.9.5 version. Existing installations retain their package requests, channels, constraints and ownership receipts.
+- Use Micromamba's native plan, approval, cache and transaction on Ubuntu and Windows. Recognize compatible legacy installer metadata and keep unrelated environments outside Science maintenance.
+- Let the native solver choose compatible builds. Retain the isolated Conda fallback for CUDA and CEP 46 when needed. Reduce redundant plan checks and repeated no-change finalization.
+- Edit ordinary requests in `packages.txt` from menu C. Support native package removal and preserve independent user package choices.
+- Verify package records and payload checksums, scientific runtime, PDF and HTML reporting, and USB camera capture. Improve Spyder startup, editor, IPython kernel, Help and Debugger checks.
+- Run graphical checks in private profiles with separate user confirmation. Support Snap browser documents and preserve partial results and workspace cleanup on cancellation.
+- Record the user's 12 of 12 visual confirmations on Niobium and keep native platform acceptance scoped to its evidence. [Current verification](docs/testing.md#095-verification)
+
 ## 0.9.4 RC9 development candidate
 
 - Open synthetic G documents where Snap browsers can read them. Prefer a supported Linux default browser and retain the desktop environment with a private test profile.
