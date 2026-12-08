@@ -38,7 +38,7 @@ $report = Join-Path $bundle 'post-install-acceptance.json'
 $LASTEXITCODE
 ```
 
-The script defaults to OpenCV 5.1.0 and HDF5 1.14.6. Leave `-ExpectedOpenCV` and `-ExpectedHDF5` at their defaults for the hotfix acceptance test. The expected report has `"success": true`, `PASS` for every check and exit code `0`.
+The historical configuration expects OpenCV 5.1.0 and HDF5 1.14.6. Pass `-ExpectedHDF5 1.14.6` to enforce the exact historical runtime with the current script. Without that argument the script reads the expected version from the selected prefix's package record.
 
 The script checks Python 3.14, Spyder 6.1.8, OpenCV 5.1.0 with Qt6, FFmpeg 9 GPL, the HDF5 runtime versions used by h5py and netCDF4, and the libnetcdf runtime version. It exercises the following operations using new temporary files.
 

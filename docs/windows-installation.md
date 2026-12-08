@@ -17,9 +17,9 @@ For an existing installation, retain its layout and validate the existing config
 
 ## Install or update
 
-To move an existing installation to 0.9.5, start the new installer in the original user's session and retain the existing Home or Safe layout. Installer support can be refreshed in place. The selected native package manager presents and confirms any package changes.
+To move an existing installation to 0.9.6, start the new installer in the original user's session and retain the existing Home or Safe layout. Installer support can be refreshed in place. The selected native package manager presents and confirms any package changes.
 
-The installer checks the executable and selected prefix, reads the active configuration and offers any compatible release-default changes separately. A fresh install uses the full accepted request list. Select **No PyTorch**, **PyTorch CPU** or **PyTorch NVIDIA CUDA** when prompted. Use **O — Configure optional packages and install/update** to change that profile later. Inside **O**, use the PyTorch removal action to review the explicit native package plan. The installer records the removed requests after confirming that the approved native removal completed. [PyTorch selection and CUDA requirements](configuration.md#optional-pytorch)
+The installer checks the executable and selected prefix, reads the active configuration and offers any compatible release-default changes separately. A fresh install uses all 46 default requests, including h5py and structlog. Existing installations can accept missing data requests when Update offers them. Select **No PyTorch**, **PyTorch CPU** or **PyTorch NVIDIA CUDA** when prompted. Use **O — Configure optional packages and install/update** to change that profile later. Inside **O**, use the PyTorch removal action to review the explicit native package plan. The installer records the removed requests after confirming that the approved native removal completed. [PyTorch selection and CUDA requirements](configuration.md#optional-pytorch)
 
 Read the native package manager's actual proposed changes before approving. Review versions, builds and removals. During installation, the package manager displays its native download and transaction progress using the normal package cache. Leave the console open until installer finalization and quick checks complete. Keep your usual Windows security and indexing settings. If an operation is interrupted, look at [recovery](package-recovery.md) before retrying.
 
@@ -56,4 +56,4 @@ Read the full inventory and check the exact selected NTFS directory and its regi
 
 ## Windows acceptance
 
-Run the targeted Windows 11 acceptance checks in Windows PowerShell 5.1. The release checklist also tracks Home/Safe, UAC and NTFS variants as extended qualification. The earlier Windows timing failures and limits are documented separately. [Required checks](release-checklist.md#required-095-checks) · [Extended qualification](release-checklist.md#optional-extended-qualification) · [Windows 0.9.3 timing](windows-update-recovery-performance.md)
+Windows 11 native acceptance for 0.9.6 is pending. Use the GitHub download and run the functional checks from Windows PowerShell 5.1. Record the platform, package profile and observed results. The release checklist also tracks Home/Safe, UAC and NTFS variants as extended qualification. [Required checks](release-checklist.md#required-096-checks) · [Extended qualification](release-checklist.md#optional-extended-qualification) · [Windows 0.9.3 timing](windows-update-recovery-performance.md)

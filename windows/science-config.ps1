@@ -423,6 +423,28 @@ function Get-ScienceMissingReleasePackages {
     $names=@($Configuration.ScientificPackages|ForEach-Object {Get-ScienceSpecName $_ $Configuration.Channels})
     return @( (Get-ScienceDefaultConfiguration).ScientificPackages|Where-Object {$names -cnotcontains (Get-ScienceSpecName $_)} )
 }
+function Add-ScienceDataDefaults {
+    param([string]$Path=(Get-ScienceConfigurationPath),[bool]$Interactive=$false,[scriptblock]$Reviewer)
+    $list=Get-SciencePackageListPath $Path
+    Assert-ScienceRegularPath $list
+    $original=[IO.File]::ReadAllBytes($list)
+    $selected=Join-SciencePackageList (Assert-ScienceConfiguration (Read-ScienceJson $Path)) $Path
+    $names=@($selected.ScientificPackages | ForEach-Object {Get-ScienceSpecName $_})
+    $add=@('h5py','structlog' | Where-Object {$names -cnotcontains $_})
+    if(-not $add.Count){return}
+    Write-Host ('Scientific Python data defaults available: '+($add -join ', '))
+    if(-not $Interactive){return}
+    $prompt='Add these requests to packages.txt? [y/N]'
+    $answer=if($Reviewer){& $Reviewer $prompt}else{Read-Host $prompt}
+    if(([string]$answer).Trim() -notmatch '^(?i:y|yes)$'){return}
+    $selected.ScientificPackages=@($selected.ScientificPackages)+$add
+    $null=Assert-ScienceConfiguration $selected
+    $text=[Text.UTF8Encoding]::new($false,$true).GetString($original)
+    $line=if($text.Contains("`r`n")){"`r`n"}else{"`n"}
+    $separator=if($text.Length -and -not $text.EndsWith("`n")){$line}else{''}
+    $bytes=[Text.Encoding]::ASCII.GetBytes($separator+($add -join $line)+$line)
+    Set-ScienceConfigBytes -Path $list -Bytes ($original+$bytes) -ExpectedBytes $original
+}
 function Update-ScienceReleasePackages {
     param([string]$Path=(Get-ScienceConfigurationPath),[bool]$Interactive=$false,[scriptblock]$Reviewer=$null,[switch]$ManagedOnly)
     Assert-ScienceRegularPath $Path

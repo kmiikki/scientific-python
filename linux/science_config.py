@@ -337,6 +337,28 @@ def missing_release_packages(value,directory):
     return [s for s in defaults(directory)['ScientificPackages'] if spec_name(s) not in names]
 
 
+def offer_data_defaults(directory, path=None, interactive=False, reviewer=None, output=print):
+    """Offer the 0.9.6 data requests in the existing ordinary package list."""
+    path = Path(path) if path is not None else active_path()
+    listing = package_list(path)
+    _plain_path(listing)
+    original = listing.read_bytes()
+    config = validate(read_json(path), directory)
+    selected = selected_packages(config, directory, path)
+    names = {spec_name(spec) for spec in selected['ScientificPackages']}
+    additions = [name for name in ('h5py', 'structlog') if name not in names]
+    if not additions:
+        return
+    output('Scientific Python data defaults available: ' + ', '.join(additions))
+    if not interactive or (reviewer or input)('Add these requests to packages.txt? [y/N]: ').strip().lower() not in ('y', 'yes'):
+        return
+    validate(dict(selected, ScientificPackages=selected['ScientificPackages'] + additions), directory)
+    newline = b'\r\n' if b'\r\n' in original else b'\n'
+    separator = newline if original and not original.endswith(b'\n') else b''
+    appended = newline.join(name.encode('ascii') for name in additions) + newline
+    atomic_write(listing, original + separator + appended, expected=original)
+
+
 def offer_release_packages(directory,path=None,interactive=False,reviewer=None,output=print,*,managed_only=False):
     """Offer additions and replacements of byte-for-byte historical defaults."""
     path=Path(path) if path is not None else active_path()

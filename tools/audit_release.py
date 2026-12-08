@@ -42,8 +42,8 @@ def release_documentation(root):
     archive_names = {f'scientific-python-{version}.zip', f'scientific-python-v{version}-linux.zip',
                      f'scientific-python-v{version}-windows.zip'}
     checks = [
-        (re.findall(r'\*\*(' + label + r') stable\.\*\*', readme) == [version],
-         'README stable version must match the latest testing section'),
+        (re.findall(r'\*\*(' + label + r') (?:stable|pending acceptance)\.\*\*', readme) == [version],
+         'README current version must match the latest testing section'),
         (re.findall(r'\[Current results\]\(([^)]+)\)', readme) == ['docs/testing.md' + result_anchor],
          'README Current results must link to the current testing heading'),
         (f'The release version is **{version}**.' in handoff and
@@ -86,6 +86,12 @@ def audit(root=ROOT):
         if path.stat().st_size>1024*1024:errors.append('Large public file: '+relative)
         if path.suffix.lower() in {'.zip','.exe','.dll','.conda','.bz2','.key','.pem'}:errors.append('Unexpected binary/secret file: '+relative)
         data=path.read_bytes()
+        if path.is_relative_to(root / 'docs/screenshots'):
+            png_header = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+            png_end = b'\x00\x00\x00\x00IEND\xaeB`\x82'
+            if path.suffix != '.png' or not data.startswith(png_header) or not data.endswith(png_end):
+                errors.append('Invalid documentation screenshot: ' + relative)
+            continue
         try:text=data.decode('utf-8-sig')
         except UnicodeDecodeError:errors.append('Unexpected non-text source: '+relative);continue
         # Match actual values, not variable names such as password or startup token.

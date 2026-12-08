@@ -39,10 +39,13 @@ def launch(arguments, prefix=None, execv=os.execv):
     runtime = load_support_module('science_frontend_runtime', 'science-runtime-check.py')
     context = runtime.identity(prefix)
     context['status'] = 'PASS'
-    # Spyder 6.1.8 find_conda prefers CONDA_EXE over MAMBA_EXE. Do not inherit
-    # another distribution's executable when starting from an existing shell.
-    mm = Path(os.environ.get('MAMBA_EXE', str(prefix.parent.parent / 'bin/micromamba')))
-    os.environ.update(CONDA_EXE=str(mm), MAMBA_EXE=str(mm), MAMBA_ROOT_PREFIX=str(prefix.parent.parent))
+    # Spyder looks up CONDA_EXE first and may reuse login-shell values when
+    # starting a kernel. The support wrapper prepares only its local Science run.
+    root = prefix.parent.parent
+    mm = Path(os.environ.get('MAMBA_EXE', str(root / 'bin/micromamba')))
+    kernel_mamba = Path(__file__).resolve().with_name('science-spyder-micromamba.py')
+    os.environ.update(CONDA_EXE=str(kernel_mamba), MAMBA_EXE=str(mm),
+                      MAMBA_ROOT_PREFIX=str(root), PYTHONNOUSERSITE='1', JUPYTER_PREFER_ENV_PATH='1')
     arguments = list(arguments)
     startup = startup_tools()
     test_profile = None

@@ -6,6 +6,7 @@ Sample inputs are opened read-only, hashed before/after, and never deleted.
 from __future__ import annotations
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,11 +15,17 @@ import tempfile
 from pathlib import Path
 from packaging.version import Version
 
+_bundle = Path(__file__).resolve().parent
+_shared = _bundle / 'shared' if (_bundle / 'shared').is_dir() else _bundle.parent / 'shared'
+_spec = importlib.util.spec_from_file_location('science_python_acceptance', _shared / 'science_python_acceptance.py')
+_gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_gate)
+
 def file_hash(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
-def acceptance(prefix, expected_opencv='5.1.0', expected_hdf5='1.14.6', temp_root=None, samples=()):
+def acceptance(prefix, expected_opencv='5.1.0', expected_hdf5=None, temp_root=None, samples=()):
     prefix=Path(prefix).resolve()
     result={'checks':{},'versions':{},'samples':[],'temporary_files_removed':False}
     def check(name,fn):
@@ -35,9 +42,10 @@ def acceptance(prefix, expected_opencv='5.1.0', expected_hdf5='1.14.6', temp_roo
         return result
     modules={}
     for name in ['numpy','h5py','netCDF4','xarray','cv2','pyarrow']:
-        module=check('import_'+name,lambda name=name:__import__(name))
+        module=check('import_'+name,lambda name=name:_gate.managed_import(name,prefix))
         if module is not None:modules[name]=module;result['versions'][name]=getattr(module,'__version__','unknown')
     records={r['name']:r for p in (prefix/'conda-meta').glob('*.json') for r in [json.loads(p.read_text(encoding='utf-8-sig'))]}
+    expected_hdf5=expected_hdf5 or records.get('hdf5',{}).get('version')
     result['package_builds']={n:{'version':records[n]['version'],'build':records[n]['build']} for n in ['python','spyder','hdf5','h5py','libnetcdf','netcdf4','xarray','opencv','ffmpeg','pyarrow'] if n in records}
     check('python_314',lambda:sys.version_info[:2]==(3,14))
     check('spyder_supported_version', lambda: Version('6.1.8') <= Version(records['spyder']['version']) < Version('7'))
@@ -70,17 +78,10 @@ def acceptance(prefix, expected_opencv='5.1.0', expected_hdf5='1.14.6', temp_roo
         if 'numpy' in modules:
             np=modules['numpy'];array=np.arange(120,dtype=np.float64).reshape(4,5,6)/8
             if 'h5py' in modules:
-                def hdf5_roundtrip():
-                    h5=modules['h5py'];path=directory/'roundtrip.h5'
-                    with h5.File(path,'w') as f:
-                        d=f.create_dataset('values',data=array,compression='gzip',compression_opts=4,shuffle=True,fletcher32=True)
-                        d.attrs['units']='test-unit';f.attrs['description']='Scientific Python acceptance'
-                    with h5.File(path,'r') as f:
-                        d=f['values'];np.testing.assert_array_equal(d[...],array)
-                        assert d.compression=='gzip' and d.shuffle and d.fletcher32
-                        assert d.attrs['units']=='test-unit' and f.attrs['description']=='Scientific Python acceptance'
-                    return True
-                check('hdf5_array_compression_attributes_roundtrip',hdf5_roundtrip)
+                result['hdf5_formats']={
+                    mode:check('hdf5_'+mode,lambda mode=mode:_gate.hdf5_probe(
+                        directory/(mode+'.h5'),prefix,latest=mode=='latest'))
+                    for mode in ('default','latest')}
             if 'netCDF4' in modules:
                 def netcdf_roundtrip():
                     netcdf=modules['netCDF4'];path=directory/'roundtrip.nc'
@@ -168,7 +169,7 @@ def main():
     parser.add_argument('--temp-root',type=Path)
     parser.add_argument('--sample-hdf5',type=Path,action='append',default=[])
     parser.add_argument('--expected-opencv',default='5.1.0')
-    parser.add_argument('--expected-hdf5',default='1.14.6')
+    parser.add_argument('--expected-hdf5')
     args=parser.parse_args()
     result=acceptance(args.prefix,args.expected_opencv,args.expected_hdf5,args.temp_root,args.sample_hdf5)
     args.output.parent.mkdir(parents=True,exist_ok=True)

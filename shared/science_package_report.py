@@ -11,7 +11,7 @@ import time
 
 RELEASE_IMPORTS={'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly',
                  'hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost',
-                 'reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2'}
+                 'reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2','structlog':'structlog'}
 
 
 def package_name(spec):

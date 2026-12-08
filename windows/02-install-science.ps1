@@ -283,6 +283,7 @@ function Complete-ScienceInstallation {
     Restore-ScienceLegacyOpenCL $layout
 
     Set-ScienceFinalizationStage $layout $state 'launchers'
+    Install-SciencePythonIsolation $Layout.Science
     Install-SpyderLauncher -Layout $layout -SourceDirectory $PSScriptRoot
 
     # Keep verified support available independently of the extracted installer.
@@ -334,7 +335,7 @@ function Complete-ScienceInstallation {
         . (Join-Path $PSScriptRoot 'science-launcher-common.ps1')
         $env:Path = Get-ScienceSpyderPath -OriginalPath $env:Path -Science $layout.Science
         Write-Host 'Running Quick Check, including the selected CUDA runtime when requested. No user input is required.'
-        & $pythonExe -B (Join-Path $PSScriptRoot 'science-runtime-check.py') --quick --prefix $layout.Science --output (Join-Path $layout.Root 'science-runtime.json')
+        & $pythonExe -EsB (Join-Path $PSScriptRoot 'science-runtime-check.py') --quick --prefix $layout.Science --output (Join-Path $layout.Root 'science-runtime.json')
         if ($LASTEXITCODE -ne 0) { throw 'Runtime Quick Check failed. Run menu D for a redacted report.' }
         $runtimeResult=Read-ScienceJson (Join-Path $layout.Root 'science-runtime.json')
         Write-Host ('Requested packages/imports: '+$runtimeResult.package_selection.status)
@@ -404,6 +405,7 @@ try {
     $null=Initialize-SciencePackageList
     if(-not $SkipReleaseDefaultOffer -and -not $Repair -and -not $RemovePyTorch){
         $null=Update-ScienceReleasePackages -Interactive $interactive -ManagedOnly
+        Add-ScienceDataDefaults -Interactive $interactive
     }
     if(-not $PyTorchSelectionReviewed -and -not $Repair -and -not $RemovePyTorch -and $interactive -and -not (Test-Path -LiteralPath $layout.Science)){
         if(-not (Select-ScienceOptionalPackages -Fresh)){exit 0}

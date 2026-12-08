@@ -1,5 +1,19 @@
 # Testing and acceptance
 
+## 0.9.6 verification
+
+**Release status: PENDING ACCEPTANCE.** 0.9.6 adds prefix-local Python isolation and an explicit `structlog` request. The existing `h5py` request is retained. Use the [owner acceptance procedure](python-isolation.md) to verify actual module paths, HDF5 format behavior and structured logging.
+
+- Niobium, Ubuntu 26.04 x86-64: the fresh default installation linked 585 packages. The existing-configuration fixture preserved declined defaults. Its approved Update added only `h5py` and `structlog` when both were missing. Repeated finalization preserved the isolation files. The deep payload audit checked 85,311 installed hashes and found no differences.
+- Niobium runtime: contaminated-environment tests passed for activation, Micromamba run, direct Python with the documented invocation, Spyder's generated launcher and managed IPython, and Jupyter's default Python kernel before and after restart. Managed NumPy 2.5.5 and h5py 3.16.0 passed both HDF5 format cases with HDF5 2.2.0. Structured JSON logging, Qt6 HighGUI, QtAgg, video, PDF and templating, and native CUDA and PTX JIT execution on the RTX 5060 Ti passed. Plotly passed through QtWebEngine. The separate browser workflow remains a manual check.
+- A follow-up Niobium shortcut test reproduced the IPython error with a simulated login shell returning `CONDA_SHLVL=0`. The updated launcher passed the same real desktop test, including managed NumPy provenance, IPython start and restart, editor execution, Debugger, Help and normal exit. The earlier shortcut smoke checked the window and frontend, while this test also checks the attached console.
+- Python discovery ran 193 tests with 190 passes and three Windows-only skips. All ten applicable portable PowerShell suites passed. Direct Windows, Windows PowerShell 5.1, real NTFS, Ubuntu 24.04 runtime and reboot verification are pending.
+- The complete Windows x64 CPU-default solve selected HDF5 1.14.6 with OpenCV 5.1.0 Qt6. A focused HDF5 2.2.0 solve with h5py, netCDF4 and GPL FFmpeg passed. Adding OpenCV Qt6 blocked that solve. Native Windows and current cross-platform HDF5 exchange remain pending. [HDF5 format policy](python-isolation.md#package-and-file-format-policy)
+
+### Owner acceptance on Niobium (0.9.6)
+
+On 2026-12-08, the owner reported **PASS** for the required local acceptance tests on Niobium after the Spyder launcher correction. The verified Linux ZIP SHA-256 is `c5b6ba873624253ffbd25c396bc32cb77d00a839f4a6b2ef99118616a318bd9d`. Native acceptance on Ubuntu 24.04 and Windows 11 remains pending.
+
 ## 0.9.5 verification
 
 0.9.5 finalizes the user-accepted 0.9.4 RC9 implementation at `3fdc5c2bd1c88da2a0f3e3c0a29cb38bd4dc09af`. The 0.9.4 series remains development history.
@@ -47,7 +61,7 @@ The 0.9.5 preparation commit `2058213160fcf3aead1e9f5fccfe06e2ef7408a0` changed 
 
 ### Outstanding native acceptance
 
-The [five-system matrix](release-checklist.md#native-acceptance-checklist) records the current Windows CPU and CUDA checks, Iridium, Ubuntu 24.04 and the two real C workflows. These checks are outstanding for the selected 0.9.5 artifacts. Use the [required 0.9.5 checks](release-checklist.md#required-095-checks) to record results. Keep [extended qualification](release-checklist.md#optional-extended-qualification), such as exceptional paths and permissions, recovery and destructive operations, in its own scope. The previous [Windows RC3 visual checks](#094-rc3-verification) and [physical Windows RC5 evidence](#physical-windows-rc5-acceptance-on-2026-12-03) retain their original labels.
+The [five-system matrix](release-checklist.md#native-acceptance-checklist) records the current Windows CPU and CUDA checks, Iridium, Ubuntu 24.04 and the two real C workflows. These checks are outstanding for the selected 0.9.5 artifacts. The [current native checklist](release-checklist.md#required-096-checks) tracks the later verification of those workflows. Keep [extended qualification](release-checklist.md#optional-extended-qualification), such as exceptional paths and permissions, recovery and destructive operations, in its own scope. The previous [Windows RC3 visual checks](#094-rc3-verification) and [physical Windows RC5 evidence](#physical-windows-rc5-acceptance-on-2026-12-03) retain their original labels.
 
 ## 0.9.4 RC9 verification
 

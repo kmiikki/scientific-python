@@ -1054,9 +1054,13 @@ def finalization_current(root, mm, home, shortcut, config, state, installed):
     launcher = home / '.local/bin/science-spyder'
     root_id = m.fingerprint(str(root))
     try:
+        if not all(path.is_file() for path, _ in m.python_isolation_files(root / 'envs/science')):
+            return False
         if m.safety.read_regular(support / 'SHA256SUMS.txt')[0] != (BUNDLE / 'SHA256SUMS.txt').read_bytes():
             return False
         m.verify_bundle(support)
+        if not m.safety.read_regular(support / 'science-spyder-micromamba.py')[2] & 0o100:
+            return False
         if m.record_check.read_object(root / 'science-runtime.json').get('status') != 'PASS':
             return False
         m.desktop_tools.validate(desktop, root_id)
@@ -1346,6 +1350,7 @@ def main():
                 m.science_config.prepare_package_list(BUNDLE)
             if args.action == 'install':
                 m.science_config.offer_release_packages(BUNDLE, interactive=interactive, managed_only=True)
+                m.science_config.offer_data_defaults(BUNDLE, interactive=interactive)
             if args.action == 'optional' or (args.action == 'install' and fresh and interactive):
                 if not select_optional_packages(fresh=fresh, root=root, mm=mm, home=home):
                     return 0

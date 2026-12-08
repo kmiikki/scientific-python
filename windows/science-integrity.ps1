@@ -39,7 +39,7 @@ function Assert-ScienceBundle {
     foreach ($name in @('science-update.ps1','science-integrity.ps1','science-config.ps1','science-release.ps1','science-installer-release.json','science-cuda-solver.ps1','shared/science-release.schema.json','shared/science-release.default.json','shared/science-release-previous-defaults.json','shared/StrictJson.cs','shared/science_conda_bridge.py','shared/science_package_report.py','shared/science_reporting.py')) {
         if (-not $seen.Contains($name)) { throw "Immutable manifest is incomplete: $name" }
     }
-    foreach ($name in 'SciencePayload.cs','science-validation.ps1','shared/science_validation.py','shared/science_spyder_desktop.py','shared/science_graphical.py','shared/science_cuda_windows.py') {
+    foreach ($name in 'SciencePayload.cs','science-validation.ps1','shared/science_validation.py','shared/science_spyder_desktop.py','shared/science_graphical.py','shared/science_cuda_windows.py','shared/science-python-env.json','shared/science-pyvenv.cfg','shared/science_python_acceptance.py') {
         if (-not $seen.Contains($name)) { throw "Immutable manifest is incomplete: $name" }
     }
 }

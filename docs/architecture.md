@@ -2,7 +2,7 @@
 
 ## Implemented design
 
-Scientific Python 0.9.5 uses the accepted 0.9.4 RC9 implementation. The product version identifies the installer and its support files. Existing environment ownership, configuration schemas and native solver requirements carry forward. [Release verification](testing.md#095-verification)
+Scientific Python 0.9.6 extends the native transaction architecture from 0.9.5 with prefix-local Python isolation. The product version identifies the installer and its support files. Existing environment ownership, configuration schemas and native solver requirements carry forward. [Release verification](testing.md#096-verification)
 
 **The installer serves the user, not the other way around.**
 

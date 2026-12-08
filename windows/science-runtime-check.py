@@ -24,6 +24,9 @@ IMPORTS = ('numpy scipy pandas matplotlib seaborn sympy statsmodels sklearn skim
            'spyder spyder_kernels numba tqdm pint uncertainties serial pip shapely exifread imageio_ffmpeg').split()
 _bundle = Path(__file__).resolve().parent
 _shared=_bundle/'shared' if (_bundle/'shared').is_dir() else _bundle.parent/'shared'
+_origin_spec=importlib.util.spec_from_file_location('science_python_acceptance',_shared/'science_python_acceptance.py')
+_provenance=importlib.util.module_from_spec(_origin_spec)
+_origin_spec.loader.exec_module(_provenance)
 _spec=importlib.util.spec_from_file_location('science_package_report',_shared/'science_package_report.py')
 _package_report=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_package_report)
 _DEFAULTS=json.loads((_shared/'science-release.default.json').read_text(encoding='utf-8-sig'))
@@ -45,7 +48,7 @@ _aliases.update({module: package for package, module in _package_report.RELEASE_
 IMPORTS = [m for m in IMPORTS if _aliases.get(m,m) in _names]
 IMPORTS += [m for p,m in _package_report.RELEASE_IMPORTS.items() if p in _names]
 QUICK_IMPORTS = {'numpy', 'scipy', 'pandas', 'matplotlib', 'cv2', 'IPython', 'ipykernel',
-                 'spyder', 'spyder_kernels', 'reportlab', 'pypdf', 'jinja2'}
+                 'spyder', 'spyder_kernels', 'reportlab', 'pypdf', 'jinja2', 'h5py', 'structlog'}
 
 CUDA_STAGES = {
     'nvcc': 'Science NVCC detection',
@@ -176,10 +179,11 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
                     print(f'  {name}: {row["status"]} ({row["elapsed_seconds"]:.1f} s)', flush=True)
                     progress(result)
     check('interpreter_prefix', lambda: Path(sys.prefix).resolve() == prefix)
+    check('user_site_isolation', _provenance.user_site_disabled)
     check('python_release_gil', lambda: sys.version_info[:2] == tuple(map(int,RELEASE['Python'].split('.'))) and not bool(__import__('sysconfig').get_config_var('Py_GIL_DISABLED')))
     imports=[]
     for name in (name for name in IMPORTS if not quick or name in QUICK_IMPORTS):
-        check('import_' + name, lambda name=name: importlib.import_module(name))
+        check('import_' + name, lambda name=name: _provenance.managed_import(name, prefix))
         imports.append({'package':_aliases.get(name,name).lower(),'module':name,'status':result['checks']['import_'+name]['status']})
     for name in ['spyder','spyder-kernels','ipykernel','numpy','numba','opencv','shapely','ExifRead','imageio-ffmpeg']:
         try: result['versions'][name] = md.version(name if name != 'opencv' else 'opencv-python')
@@ -197,7 +201,7 @@ def checks(prefix=None, gui=False, quick=False, inspect_opencl=False, progress=N
         return any(r.get('name') == name and (version is None or re.fullmatch(version,r.get('version',''))) and
                    (build is None or re.search(build,r.get('build',''))) for r in records)
     check('arrow_cpu_variant', lambda: record_ok('apache-arrow-proc', build=r'^cpu$'))
-    cv2 = check('opencv_import', lambda: importlib.import_module('cv2'))
+    cv2 = check('opencv_import', lambda: _provenance.managed_import('cv2', prefix))
     check('opencv_qt6_variant', lambda: record_ok('opencv', None, r'^qt6') and
           Version(RELEASE['OpenCV']) <= Version(cv2.__version__) < Version(RELEASE['OpenCVMaxExclusive']))
     check('ffmpeg_gpl_variant', lambda: record_ok('ffmpeg',None,r'^gpl') and any(r.get('name')=='ffmpeg' and Version(RELEASE['FFmpeg'])<=Version(r['version'])<Version(RELEASE['FFmpegMaxExclusive']) for r in records))

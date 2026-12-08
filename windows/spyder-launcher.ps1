@@ -45,7 +45,13 @@ if ($asciiParts.Count -eq 0) {
 
 $debugBefore = $env:SPYDER_DEBUG
 $debugFileBefore = $env:SPYDER_DEBUG_FILE
+$pythonPolicy=@{PYTHONHOME=$null;PYTHONPATH=$null;PYTHONUSERBASE=$null;PYTHONNOUSERSITE='1';JUPYTER_PREFER_ENV_PATH='1'}
+$pythonBefore=@{}
 try {
+    foreach($name in $pythonPolicy.Keys){
+        $pythonBefore[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
+        [Environment]::SetEnvironmentVariable($name,$pythonPolicy[$name],'Process')
+    }
     $env:SPYDER_DEBUG = $null
     $env:SPYDER_DEBUG_FILE = $null
     $env:Path = ($asciiParts -join ';')
@@ -64,6 +70,7 @@ finally {
     $env:Path = $originalPath
     $env:SPYDER_DEBUG = $debugBefore
     $env:SPYDER_DEBUG_FILE = $debugFileBefore
+    foreach($name in $pythonBefore.Keys){[Environment]::SetEnvironmentVariable($name,$pythonBefore[$name],'Process')}
 }
 
 exit 0

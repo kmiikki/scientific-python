@@ -904,7 +904,7 @@ def package_fingerprint(installed):
 def isolated_env(root, mm, home=None):
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith(('CONDA_', 'MAMBA_', 'SPYDER_')) or key in ('CONDARC', 'MAMBARC', 'PYTHONHOME', 'PYTHONPATH'):
+        if key.startswith(('CONDA_', 'MAMBA_', 'SPYDER_')) or key in ('CONDARC', 'MAMBARC', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE'):
             env.pop(key, None)
     # Micromamba invokes target Python's pip inspect when classifying UNLINKs.
     # A same-name distribution from the user site must never shadow a Conda record.
@@ -1228,6 +1228,7 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
         before = {}
         boundary = None
         if prefix.exists():
+            python_isolation_files(prefix)
             boundary = lifecycle.directory_boundary(metadata, {'history'})
             with contextlib.suppress(OSError, ValueError, InstallError):
                 before = records(prefix)
@@ -1244,6 +1245,7 @@ def sync(root, config, runner=run_process, home=None, mm=None, existing=False, *
             print('Requested packages to restore or add: ' + ', '.join(sorted(missing)), flush=True)
         freeze = (backend == 'cuda' and not repair and before.get('pytorch', {}).get('build', '').startswith('cuda')
                   and not set(CUDA_DEVELOPMENT).issubset(before))
+        freeze = freeze or bool(before and missing and not repair and missing <= {'h5py', 'structlog'})
         cuda_missing = backend == 'cuda' and not {*CUDA_DEVELOPMENT, 'cuda-version', 'cuda-arch'} <= before.keys()
         operation = 'install' if fresh or missing or repair or cuda_missing else 'update'
         env = isolated_env(root, mm, home)
@@ -1489,6 +1491,37 @@ def prepare_spyder_profile(root, home=None):
     return profile
 
 
+def python_isolation_files(prefix, directory=BUNDLE):
+    """Validate the prefix-scoped files without replacing foreign startup policy."""
+    shared = science_config.shared(directory)
+    variables = shared / 'science-python-env.json'
+    env_file = prefix / 'etc/conda/env_vars.d/scientific-python.json'
+    cfg = prefix / 'pyvenv.cfg'
+    shadow = safety.plain_path(prefix / 'bin/pyvenv.cfg', missing=True)
+    if shadow.exists():
+        raise InstallError('An executable-local pyvenv.cfg shadows Science isolation.')
+    policy = science_config.read_json(variables)
+    state = prefix / 'conda-meta/state'
+    for path in [env_file, cfg, state]:
+        safety.plain_path(path, missing=True)
+    competitors = sorted(env_file.parent.glob('*.json'))
+    for path in competitors + ([state] if state.exists() else []):
+        if path == env_file:
+            continue
+        data = safety.json_regular(path)
+        if path == state:
+            data = data.get('env_vars', {})
+        if not isinstance(data, dict):
+            raise InstallError('Invalid Science environment variables: ' + str(path))
+        if any(key in policy and value != policy[key] for key, value in data.items()):
+            raise InstallError('Conflicting Science Python isolation variable in ' + str(path))
+    files = [(cfg, (shared / 'science-pyvenv.cfg').read_bytes()), (env_file, variables.read_bytes())]
+    for path, content in files:
+        if path.exists() and safety.read_regular(path)[0] != content:
+            raise InstallError('Foreign Python isolation file is preserved: ' + str(path))
+    return files
+
+
 def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None):
     home = Path(home) if home is not None else Path.home()
     root = guard_root(root, home, existing=True)
@@ -1514,6 +1547,7 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
     hooks = []
     if prefix.exists():
         guard_science(root)
+        hooks.extend(python_isolation_files(prefix, directory))
         for active, group in [(True, 'activate.d'), (False, 'deactivate.d')]:
             hook = prefix / 'etc/conda' / group / 'scientific-python-spyder.sh'
             content = spyder_profile_hook(root, support, active).encode()
@@ -1538,8 +1572,10 @@ def artifacts(root, directory=BUNDLE, home=None, mm=None, desktop_shortcut=None)
         source = science_config.shared(directory) / name[7:] if name.startswith('shared/') else Path(directory) / name
         destination = support / name
         content = source.read_bytes()
-        if not destination.is_file() or safety.read_regular(destination)[0] != content:
-            atomic_bytes(destination, content, 0o644)
+        executable = name == 'science-spyder-micromamba.py'
+        existing = safety.read_regular(destination) if destination.is_file() else None
+        if existing is None or existing[0] != content or (executable and existing[2] != 0o755):
+            atomic_bytes(destination, content, 0o755 if executable else 0o644)
     for name in ('science_transaction.py', 'science_repair.py'):
         obsolete = support / name
         if obsolete.is_file() and not obsolete.is_symlink():

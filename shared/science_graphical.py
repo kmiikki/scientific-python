@@ -306,7 +306,7 @@ def worker(case, folder, browser):
 def isolated_environment(folder):
     env = os.environ.copy()
     for key in tuple(env):
-        if key.startswith(('SPYDER_', 'QT_')) or key in ('QT_API', 'PYTHONPATH', 'PYTHONHOME', 'MPLBACKEND'):
+        if key.startswith(('SPYDER_', 'QT_')) or key in ('QT_API', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONUSERBASE', 'MPLBACKEND'):
             env.pop(key)
     if os.name != 'nt' and 'XAUTHORITY' not in env and (Path.home() / '.Xauthority').is_file():
         env['XAUTHORITY'] = str(Path.home() / '.Xauthority')

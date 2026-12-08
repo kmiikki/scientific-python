@@ -1383,5 +1383,29 @@
     "track_features": "",
     "url": "https://conda.anaconda.org/conda-forge/noarch/jinja2-3.1.6-pyhcf101f3_1.conda",
     "version": "3.1.6"
+  },
+  {
+    "build": "pyhcf101f3_0",
+    "build_number": 0,
+    "build_string": "pyhcf101f3_0",
+    "channel": "conda-forge",
+    "constrains": [],
+    "depends": [
+      "python >=3.10",
+      "typing-extensions",
+      "python"
+    ],
+    "fn": "structlog-26.1.0-pyhcf101f3_0.conda",
+    "license": "Apache-2.0 OR MIT",
+    "md5": "b04f2fe9cf66a176a278c4cee619cd3b",
+    "name": "structlog",
+    "noarch": "python",
+    "sha256": "c0de1e3bf15ca975300a647bbffdc1b5ee5e98a55122510a240643ca8383eb65",
+    "size": 68854,
+    "subdir": "noarch",
+    "timestamp": 1780750569,
+    "track_features": "",
+    "url": "https://conda.anaconda.org/conda-forge/noarch/structlog-26.1.0-pyhcf101f3_0.conda",
+    "version": "26.1.0"
   }
 ]

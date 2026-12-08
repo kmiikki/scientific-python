@@ -49,7 +49,7 @@ function New-Fixture {
     $config=Get-ScienceDefaultConfiguration
     Write-ScienceTransactionJson $configPath $config
     $config | Add-Member MicromambaSha256 (Get-ScienceFileSha256 $layout.Micromamba)
-    $config | Add-Member InstallerVersion '0.9.5'
+    $config | Add-Member InstallerVersion '0.9.6'
     Write-ScienceTransactionJson $layout.State @{
         root=$layout.Root;user_sid=$layout.Sid;layout_mode=$layout.Mode;micromamba=$layout.Micromamba
     }
@@ -146,6 +146,7 @@ $finalize={
         $null=Split-Path -Parent ([string]$PROFILE.CurrentUserAllHosts)
     }
     $fixture.Finalize++
+    Install-SciencePythonIsolation $fixture.Layout.Science
     $State | Add-Member finalization_stage 'complete' -Force
     $State | Add-Member installer_version $fixture.Configuration.InstallerVersion -Force
     $State.PSObject.Properties.Remove('finalization_error')
@@ -180,16 +181,16 @@ try {
     Check (Invoke-ScienceEnvironmentSync $migrationLayout $fixture.Configuration.ScientificPackages -AfterSync $finalize) 'Fixture RC9 create failed.'
     $before=Get-SciencePackageIdentities (Get-ScienceRecords $migrationLayout.Science)
     $stateBefore=Get-SciencePreparedInstallationState $migrationLayout
-    $fixture.Configuration.InstallerVersion='0.9.5'
+    $fixture.Configuration.InstallerVersion='0.9.6'
     $fixture.Apply=$false
-    Check (Invoke-ScienceEnvironmentSync $migrationLayout $fixture.Configuration.ScientificPackages -AfterSync $finalize) '0.9.5 support refresh failed.'
+    Check (Invoke-ScienceEnvironmentSync $migrationLayout $fixture.Configuration.ScientificPackages -AfterSync $finalize) '0.9.6 support refresh failed.'
     $stateAfter=Get-SciencePreparedInstallationState $migrationLayout
     Check ($fixture.Calls.Count -eq 2 -and $fixture.Calls[1].Arguments[0] -ceq 'update' -and
            $fixture.Calls[1].Arguments -cnotcontains '--force-reinstall' -and $fixture.Finalize -eq 2) 'The version refresh must use one ordinary Update and finalize once.'
-    Check ($stateAfter.installer_version -ceq '0.9.5' -and $stateAfter.science_owner_id -ceq $stateBefore.science_owner_id -and
+    Check ($stateAfter.installer_version -ceq '0.9.6' -and $stateAfter.science_owner_id -ceq $stateBefore.science_owner_id -and
            $before -ceq (Get-SciencePackageIdentities (Get-ScienceRecords $migrationLayout.Science))) 'Version refresh changed the package identities or prefix ownership.'
     $fixture=$oldFixture
-    Write-Host 'PASS RC9 to 0.9.5 support refresh with unchanged Science package identities'
+    Write-Host 'PASS RC9 to 0.9.6 support refresh with unchanged Science package identities'
 
     $fixtureWithoutChanges=New-Fixture
     $oldFixture=$fixture

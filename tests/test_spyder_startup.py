@@ -37,7 +37,7 @@ if mode=='manager':
 elif mode=='runtime':
     runtime=load('runtime_from_kernel','science-runtime-check.py')
     manager=runtime.policy_manager()
-    assert len(manager.release()['ScientificPackages'])==45
+    assert len(manager.release()['ScientificPackages'])==46
     startup=load('startup_from_kernel','science_startup.py')
     assert pathlib.Path(startup.module('fonts_from_kernel','science_fontconfig.py').__file__).parent==support
 elif mode=='installer':
@@ -74,6 +74,7 @@ elif mode in ['frontend','launch','tamper']:
                 calls['exec']=True
             entry.launch(['--help'],prefix=prefix,execv=execv)
             assert calls['exec']
+            assert pathlib.Path(os.environ['CONDA_EXE'])==support/'science-spyder-micromamba.py'
         assert calls[('main_interpreter','default')] is True
         assert calls[('main_interpreter','custom')] is False
         assert calls[('main_interpreter','executable')]==str(prefix/'bin/python')
@@ -173,6 +174,39 @@ class SpyderStartupTests(unittest.TestCase):
         self.assertIn('default = True',(profile/'config/spyder.ini').read_text())
         self.assertIn('custom = False',(profile/'config/spyder.ini').read_text())
         self.assertIn(str(prefix/'bin/python'),(profile/'config/transient.ini').read_text())
+
+    def test_spyder_micromamba_only_normalizes_local_kernel_activation(self):
+        root, prefix, _, _ = self.activation_fixture()
+        executable = root/'bin/micromamba'
+        executable.parent.mkdir()
+        executable.write_text(
+            '#!/usr/bin/python3 -I\nimport json, os, sys\n'
+            'print(json.dumps(dict(os.environ)))\n'
+            'print("native diagnostic", file=sys.stderr)\n'
+            'sys.exit(17)\n'
+        )
+        executable.chmod(0o755)
+        shim = self.support/'science-spyder-micromamba.py'
+        policy = json.loads((self.support/'shared/science-python-env.json').read_text())
+        contaminated = {name: 'from login shell' for name in policy} | {
+            'CONDA_PREFIX': str(prefix), 'CONDA_SHLVL': '0', 'MAMBA_ROOT_PREFIX': '/foreign-root',
+        }
+
+        def invoke(arguments, environment):
+            result = subprocess.run([shim, *arguments], cwd=self.outside, env=environment,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual((result.returncode, result.stderr), (17, 'native diagnostic\n'))
+            return json.loads(result.stdout)
+
+        fresh = invoke(['run', '--prefix', str(prefix)], contaminated)
+        self.assertTrue(policy.keys().isdisjoint(fresh))
+        self.assertEqual(fresh['MAMBA_ROOT_PREFIX'], str(root))
+        active = invoke(['run', '--prefix', str(prefix)], contaminated | {'CONDA_SHLVL': '1'})
+        self.assertEqual({name: active[name] for name in policy if name in active},
+                         {'PYTHONNOUSERSITE': '1', 'JUPYTER_PREFER_ENV_PATH': '1'})
+        other = invoke(['run', '--prefix', str(root/'envs/other')], contaminated)
+        self.assertEqual({name: other[name] for name in contaminated}, contaminated)
+        invoke(['--version'], {})
 
     def test_native_package_activation_skips_spyder_profile_preparation(self):
         root, prefix, private_home, profile = self.activation_fixture()

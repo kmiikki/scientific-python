@@ -23,6 +23,7 @@
     "imageio",
     "xarray",
     "h5py",
+    "structlog",
     "netcdf4",
     "pyarrow",
     "openpyxl",

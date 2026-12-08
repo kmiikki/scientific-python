@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Output,
     [string[]]$SampleHdf5=@(),
     [string]$ExpectedOpenCV='5.1.0',
-    [string]$ExpectedHDF5='1.14.6'
+    [string]$ExpectedHDF5
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'science-integrity.ps1')
@@ -19,7 +19,8 @@ $oldPath=$env:Path;$oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldBytecode=$env:PYTHOND
 try {
     $env:Path=Get-ScienceSpyderPath -OriginalPath $oldPath -Science $Prefix
     $env:TEMP=$temp;$env:TMP=$temp;$env:PYTHONDONTWRITEBYTECODE='1'
-    $arguments=@('-B',(Join-Path $PSScriptRoot 'science-data-acceptance.py'),'--prefix',$Prefix,'--output',[IO.Path]::GetFullPath($Output),'--temp-root',$temp,'--expected-opencv',$ExpectedOpenCV,'--expected-hdf5',$ExpectedHDF5)
+    $arguments=@('-EsB',(Join-Path $PSScriptRoot 'science-data-acceptance.py'),'--prefix',$Prefix,'--output',[IO.Path]::GetFullPath($Output),'--temp-root',$temp,'--expected-opencv',$ExpectedOpenCV)
+    if($ExpectedHDF5){$arguments+=@('--expected-hdf5',$ExpectedHDF5)}
     foreach($sample in $SampleHdf5){$arguments+=@('--sample-hdf5',[IO.Path]::GetFullPath($sample))}
     & $python @arguments
     $rc=$LASTEXITCODE

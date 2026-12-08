@@ -95,10 +95,10 @@ class ReleaseUpgradeTests(unittest.TestCase):
                     self.assertEqual(self.path.read_bytes(),before);self.assertEqual(self.path.stat().st_mtime_ns,stamp)
                 self.assertEqual(list(self.work.glob('.science-config-*')),[])
                 self.assertEqual(list(self.work.glob('*.legacy-*')),[])
-    def test_fresh_initialization_already_contains_45_and_needs_no_review(self):
+    def test_fresh_initialization_already_contains_46_and_needs_no_review(self):
         config.initialize(ROOT/'linux',path=self.path)
         value=config.offer_release_packages(ROOT/'linux',self.path,True,lambda _:self.fail('Unexpected prompt'),lambda _:None)
-        self.assertEqual(len(value['ScientificPackages']),45)
+        self.assertEqual(len(value['ScientificPackages']),46)
     def test_invalid_config_fails_without_writing_or_prompting(self):
         for text in ['{bad}',json.dumps({'SchemaVersion':1,'Channels':['conda-forge'],'ScientificPackages':['numpy','numpy>=2']})]:
             self.path.write_text(text);before=self.path.read_bytes()
@@ -135,7 +135,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
         full=[{'name':config.spec_name(s)} for s in defaults['ScientificPackages']]
         self.assertEqual(report.coverage(defaults,defaults,full,checks)['status'],'FAIL')
         self.assertNotIn('shap',report.coverage(defaults,defaults,full,checks)['verified_imports'])
-        self.assertEqual(report.RELEASE_IMPORTS,{'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly','hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost','reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2'})
+        self.assertEqual(report.RELEASE_IMPORTS,{'shap':'shap','pywavelets':'pywt','optuna':'optuna','plotly':'plotly','hypothesis':'hypothesis','polars':'polars','xgboost':'xgboost','reportlab':'reportlab','pypdf':'pypdf','jinja2':'jinja2','structlog':'structlog'})
     def test_linux_failed_package_stage_includes_effective_and_release_coverage(self):
         value=self.value(CASES[1]);active=self.work/'config/scientific-python/science-release.json';active.parent.mkdir(parents=True);active.write_text(json.dumps(value))
         prefix=self.work/'root/envs/science';metadata=prefix/'conda-meta';metadata.mkdir(parents=True)

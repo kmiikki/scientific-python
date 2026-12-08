@@ -59,7 +59,7 @@ $mamba = Join-Path $env:LOCALAPPDATA 'micromamba\micromamba.exe'
 & $mamba remove -r $root -p $prefix --no-prune-deps pingouin
 ```
 
-Independent manual additions can stay installed across normal Install/update. If a manually removed package remains in your package list, a later approved Install/update can restore it. Review dependency removals in the native plan. For packages available only through pip, use the selected Science interpreter with `-m pip` and keep any pip requirements you need to reproduce. Prefer Conda packages for core compiled dependencies. Replacing a Conda-managed package with a pip wheel can make its records and payload disagree.
+Independent manual additions can stay installed across normal Install/update. If a manually removed package remains in your package list, a later approved Install/update can restore it. Review dependency removals in the native plan. The installer uses approved Conda channels and has no automatic pip fallback. A dependency available only through pip requires a separate proposal and owner approval. For any approved exception, preserve the reproducible requirements and the versions and payloads of Conda-managed dependencies. Keep external user-site packages outside Science. [Python isolation](python-isolation.md)
 
 For reproducibility you can save the output of `micromamba list -r "<selected-micromamba-root>" -n science --explicit` as a separate platform-specific snapshot. The installer's normal Update follows the active requests and the native solver.
 

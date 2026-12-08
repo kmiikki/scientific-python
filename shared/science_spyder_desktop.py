@@ -64,7 +64,10 @@ def install_driver(folder, CONF):
                 return ipy.get_current_shellwidget()
             yield 'kernel ready', lambda: shell() is not None and shell().spyder_kernel_ready
             def command_file(path):
-                return ("import os; from pathlib import Path; "
+                return ("import os, sys, site, numpy; from pathlib import Path; "
+                        + f"assert Path(sys.prefix).resolve() == Path({sys.prefix!r}).resolve(); "
+                        + "assert site.ENABLE_USER_SITE is False; "
+                        + "assert Path(numpy.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); "
                         + f"Path({str(path)!r}).write_text(str(os.getpid()) + ':42')")
             shell().execute(command_file(console_file))
             yield 'command in console', console_file.is_file

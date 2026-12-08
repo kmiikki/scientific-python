@@ -168,6 +168,53 @@ function Set-ScienceAtomicBytes {
         else { [IO.File]::Move($stage,$Path) }
     } finally { if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) } }
 }
+function Get-SciencePythonIsolationFiles {
+    param([string]$Prefix)
+    $shared=Get-ScienceSharedDirectory
+    $file=Join-Path $Prefix 'etc/conda/env_vars.d/scientific-python.json'
+    $source=Join-Path $shared 'science-python-env.json'
+    $state=Join-Path $Prefix 'conda-meta/state'
+    $policy=Read-ScienceJson $source
+    $files=@(
+        @{Path=(Join-Path $Prefix 'pyvenv.cfg');Source=(Join-Path $shared 'science-pyvenv.cfg')}
+        @{Path=$file;Source=$source}
+    )
+    foreach($row in $files){
+        Assert-ScienceTransactionPath $row.Path
+        if(Test-Path -LiteralPath $row.Path){
+            Assert-ScienceRegularPath $row.Path
+            if((Get-ScienceFileSha256 $row.Path) -cne (Get-ScienceFileSha256 $row.Source)){
+                throw ('Foreign Python isolation file is preserved: '+$row.Path)
+            }
+        }
+    }
+    $folder=Split-Path -Parent $file
+    $inputs=@(if(Test-Path -LiteralPath $folder){
+        Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction Stop |
+            Where-Object {$_.FullName -ine $file} | ForEach-Object {$_.FullName}
+    })
+    Assert-ScienceTransactionPath $state
+    if(Test-Path -LiteralPath $state){$inputs+=,$state}
+    foreach($path in $inputs){
+        $data=Read-ScienceJson $path
+        if($path -ieq $state){$data=$data.env_vars}
+        foreach($var in $data.PSObject.Properties){
+            $expected=$policy.PSObject.Properties[$var.Name]
+            if($expected -and ($var.Value -cne $expected.Value -or $var.Value -isnot [string])){
+                throw ('Conflicting Science Python isolation variable in '+$path)
+            }
+        }
+    }
+    return $files
+}
+function Install-SciencePythonIsolation {
+    param([string]$Prefix)
+    foreach($row in Get-SciencePythonIsolationFiles $Prefix){
+        if([IO.File]::Exists($row.Path)){continue}
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $row.Path))
+        Set-ScienceAtomicBytes $row.Path ([IO.File]::ReadAllBytes($row.Source))
+    }
+}
 function Start-ScienceGtkGuard {
     param($Layout,$Records)
     $hook=Join-Path $Layout.Science 'Scripts/.librsvg-pre-unlink.bat'
@@ -354,7 +401,7 @@ function Invoke-ScienceNative {
     $info.RedirectStandardOutput=-not $Console
     $info.RedirectStandardError=-not $Console
     foreach($name in @($info.EnvironmentVariables.Keys)){
-        if($name -match '^(CONDA_|MAMBA_|CONDARC$|MAMBARC$|PYTHONHOME$|PYTHONPATH$)'){
+        if($name -match '^(CONDA_|MAMBA_|CONDARC$|MAMBARC$|PYTHONHOME$|PYTHONPATH$|PYTHONUSERBASE$)'){
             $info.EnvironmentVariables.Remove([string]$name)
         }
     }
@@ -696,6 +743,10 @@ function Invoke-ScienceEnvironmentSync {
         $existing=$status -cne 'new'
         if(-not $existing -and ($Repair -or $RemovePyTorch)){throw 'This action requires an existing Science environment.'}
         Assert-ScienceNotInUse $Layout
+        $isolated=$false
+        if($existing){
+            $isolated=-not @(Get-SciencePythonIsolationFiles $Layout.Science | Where-Object {-not [IO.File]::Exists($_.Path)}).Count
+        }
         $before=Get-ScienceRecords $Layout.Science
         if ($FinalizeOnly) {
             if ($status -cne 'finalization-pending' -or -not $AfterSync -or $Repair -or $RemovePyTorch) {
@@ -727,6 +778,8 @@ function Invoke-ScienceEnvironmentSync {
         }
         $environment=Get-ScienceMambaEnvironment $Layout
         if($cuda){$environment=Get-ScienceMambaEnvironment $Layout $cuda.Overrides}
+        $freeze=$existing -and -not $Repair -and -not $RemovePyTorch -and $missing.Count -and
+                -not @($missing | Where-Object {$_ -cnotin @('h5py','structlog')}).Count
         $target=@('-r',$Layout.Root,'-p',$Layout.Science)
         $operation='install'
         if($RemovePyTorch){
@@ -743,6 +796,7 @@ function Invoke-ScienceEnvironmentSync {
             $arguments=@($verb)+$target+@(Get-ScienceChannelArguments $configuration)+@('--no-shortcuts','--no-pyc')
             if($verb -ceq 'update'){$arguments+=@('--no-prune-deps','--allow-downgrade')}
             if($Repair){$arguments+='--force-reinstall'}
+            if($freeze){$arguments+='--freeze-installed'}
             if($existing){
                 $arguments+='--no-allow-uninstall'
             }
@@ -753,7 +807,7 @@ function Invoke-ScienceEnvironmentSync {
             $solverSpecs+=@("cuda-version<$($cuda.RuntimeLimit)","cuda-arch<=$($cuda.Architecture)")
         }
         $request=@{existing=$existing;operation=$operation;channels=@($configuration.Channels)
-            specs=$solverSpecs;repair=[bool]$Repair}
+            specs=$solverSpecs;repair=[bool]$Repair;freeze=[bool]$freeze}
         $requiresPackageApproval=$false
         if($cuda -or $RemovePyTorch){
             if($cuda){$fallback=@{Settings=$cuda;Tool=$null}}
@@ -879,7 +933,7 @@ function Invoke-ScienceEnvironmentSync {
             Write-ScienceTransactionJson $marker @{id=$state.science_owner_id;sid=$Layout.Sid;prefix=$Layout.Science}
         }
         $state.PSObject.Properties.Remove('native_operation')
-        if(-not $existing -or $changed -or $Repair -or $priorOperation -or $state.finalization_stage -cne 'complete' -or
+        if(-not $existing -or -not $isolated -or $changed -or $Repair -or $priorOperation -or $state.finalization_stage -cne 'complete' -or
             $state.installer_version -cne $configuration.InstallerVersion -or $state.installer_revision -ne $configuration.Revision){
             $refreshPixbuf=$changed -or -not $existing -or $state.finalization_stage -ceq 'verified-packages'
             $state | Add-Member -NotePropertyName finalization_stage -NotePropertyValue 'verified-packages' -Force

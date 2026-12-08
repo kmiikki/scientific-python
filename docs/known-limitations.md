@@ -2,7 +2,7 @@
 
 ## Platform acceptance
 
-Scientific Python 0.9.5 targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. The user accepted G on Niobium. Targeted practical acceptance remains on the Windows CPU and CUDA profiles, Ubuntu 24.04, Iridium and the real C workflows. Layout, permissions and recovery variants have separate qualification coverage. Earlier results establish behavior for their tested releases and machines. [Current results](testing.md#095-verification) · [Required checks](release-checklist.md#required-095-checks)
+Scientific Python targets Windows 11 x64 with Windows PowerShell 5.1 and Ubuntu 24.04/26.04 LTS x86-64. The 0.9.6 runtime and regression results cover Niobium on Ubuntu 26.04. Earlier results establish behavior for their tested releases and machines. [Current results](testing.md#096-verification) · [Owner acceptance](python-isolation.md#owner-acceptance)
 
 Windows Unicode paths, the Home/Safe and UAC flows and launch from the synced desktop have separate acceptance cases in the original user session. The earlier Windows OpenCV 5.1 test with HDF5 1.14.6 could not read one HDF5 2.2.0 `libver='latest'` sample. Keep source samples read-only when checking data compatibility.
 
@@ -15,6 +15,7 @@ The user's RC7 run normalized Niobium's attributable 0664 installer lock in plac
 ## Configuration and package management
 
 - There is one editable `packages.txt` per user per platform. Deliberately omitted ordinary defaults stay omitted. Menu C can restore the defaults on request. Recognized managed defaults can be offered separately for approval.
+- Update offers missing `h5py` and `structlog` requests for approval. It preserves other omitted ordinary defaults. Bare direct Python disables the user site, while explicit inherited Python settings still apply. Use `python -Es` for direct execution with those settings present. [Python isolation](python-isolation.md)
 - Removing a line from `packages.txt` changes the requested list. Uninstall an installed package through the native package manager and inspect its plan before approval.
 - Check channel compatibility and credentials for any custom channel. Foundation constraints target the supported Python, Spyder, OpenCV and FFmpeg configuration.
 - Native package operations can fail after modifying the environment, for example on cancellation, cache errors, an unavailable archive or full storage. Read the console result and [recovery guidance](package-recovery.md).

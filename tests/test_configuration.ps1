@@ -31,9 +31,9 @@ try {
             if($case.valid){$null=Assert-ScienceConfiguration (Read-ScienceJson $path)}else{Expect-Failure {$null=Assert-ScienceConfiguration (Read-ScienceJson $path)}}
         }
     }
-    Test-Case '45-approved-defaults-no-optionals' {
+    Test-Case '46-approved-defaults-no-optionals' {
         $value=Get-ScienceDefaultConfiguration
-        Assert-True ($value.ScientificPackages.Count -eq 45)
+        Assert-True ($value.ScientificPackages.Count -eq 46)
         $names=@($value.ScientificPackages|ForEach-Object {Get-ScienceSpecName $_})
         foreach($n in @('shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2')){Assert-True ($names -ccontains $n)}
         foreach($n in @('pytorch','torchvision','lightgbm','pingouin','simplecv')){Assert-True ($names -cnotcontains $n)}
@@ -52,7 +52,7 @@ try {
     Test-Case 'clean-windows-without-old-powershell' {
         $active=Join-Path $work 'clean/config/science-release.json'
         $value=Initialize-ScienceConfiguration -Path $active -Root (Join-Path $work 'clean/root')
-        Assert-True ($value.ScientificPackages.Count -eq 45)
+        Assert-True ($value.ScientificPackages.Count -eq 46)
         Assert-True (Test-Path -LiteralPath $active)
     }
     Test-Case 'legacy-json-and-source-preserve-preferences-backup-repeat' {
@@ -183,7 +183,7 @@ try {
             $specs=@(Get-SciencePackageSpecs)
             Assert-True ($specs -cnotcontains 'seaborn')
             Assert-True ($specs -ccontains 'pingouin')
-            Assert-True ($specs.Count -eq 45)
+            Assert-True ($specs.Count -eq 46)
         } finally {$env:LOCALAPPDATA=$oldLocal}
     }
     Test-Case 'windows-package-commit-requires-verified-layout' {
@@ -270,10 +270,23 @@ try {
             . (Join-Path $root 'windows/science-release.ps1')
             $specs=@(Get-SciencePackageSpecs)
             foreach($name in $additions){Assert-True ($specs -ccontains $name)}
-            Assert-True ($specs.Count -eq 45)
+            Assert-True ($specs.Count -eq 46)
         }finally{$env:LOCALAPPDATA=$previousLocal}
     }
-    Test-Case 'v0.9.5-release-preserves-saved-requests-and-layout-lineage' {
+    Test-Case 'science-data-defaults-preserve-custom-ordinary-requests' {
+        $path=Join-Path $work 'data-default/science-release.json'
+        Put-Json $path (Get-ScienceDefaultConfiguration)
+        $null=Initialize-SciencePackageList $path
+        $list=Get-SciencePackageListPath $path
+        $original="# custom list`r`nnumpy>=2.2`r`nh5py>=3.15"
+        [IO.File]::WriteAllText($list,$original,[Text.UTF8Encoding]::new($false))
+        Add-ScienceDataDefaults -Path $path -Interactive $true -Reviewer { 'no' }
+        Assert-True ([IO.File]::ReadAllText($list) -ceq $original)
+        Add-ScienceDataDefaults -Path $path -Interactive $true -Reviewer { 'yes' }
+        Assert-True ([IO.File]::ReadAllText($list) -ceq ($original+"`r`nstructlog`r`n"))
+        Add-ScienceDataDefaults -Path $path -Interactive $true -Reviewer { throw 'Repeated offer' }
+    }
+    Test-Case 'v0.9.6-release-preserves-saved-requests-and-layout-lineage' {
         $previousLocal=$env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA=Join-Path $work 'camera-release'
@@ -284,8 +297,8 @@ try {
             $before=Hash-File $path
             $release=Get-ScienceEffectiveRelease
             $ubuntu=Get-Content -LiteralPath (Join-Path $root 'linux/science-installer-release.json') -Raw | ConvertFrom-Json
-            Assert-True ($release.InstallerVersion -ceq '0.9.5' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
-            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 5)
+            Assert-True ($release.InstallerVersion -ceq '0.9.6' -and $release.InstallerVersion -ceq $ubuntu.InstallerVersion)
+            Assert-True ($release.Version -ceq '12' -and $release.Revision -eq 6)
             Assert-True ($release.ScientificPackages -ccontains 'pytorch=*=cpu*')
             Assert-True ((Hash-File $path) -eq $before)
         } finally {$env:LOCALAPPDATA=$previousLocal}

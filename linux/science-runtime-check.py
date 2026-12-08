@@ -44,6 +44,7 @@ def metadata(prefix):
 def identity(prefix):
     require(Path(sys.prefix).resolve() == prefix.resolve(), 'Wrong Python prefix')
     require(Path(os.environ.get('CONDA_PREFIX', '/missing')).resolve() == prefix.resolve(), 'Environment was not activated')
+    require(python_acceptance_tools().user_site_disabled(), 'User Python site is enabled or on sys.path')
     for name in ['ffmpeg', 'ffprobe']:
         resolved = shutil.which(name)
         require(resolved and Path(resolved).resolve() == (prefix / 'bin' / name).resolve(), 'Wrong executable: ' + name)
@@ -76,6 +77,14 @@ def package_report_tools():
     return tools
 
 
+def python_acceptance_tools():
+    shared = BUNDLE / 'shared' if (BUNDLE / 'shared').is_dir() else BUNDLE.parent / 'shared'
+    spec = importlib.util.spec_from_file_location('science_python_acceptance', shared / 'science_python_acceptance.py')
+    tools = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tools)
+    return tools
+
+
 def package_selection(prefix):
     manager=policy_manager()
     return package_report_tools().coverage(manager.release(),manager.science_config.defaults(BUNDLE),metadata(prefix).values())
@@ -103,13 +112,17 @@ def packages(prefix, quick=False):
         if package in package_names: modules.append(module)
     if quick:
         quick_modules = {'numpy', 'scipy', 'pandas', 'cv2', 'matplotlib', 'IPython', 'ipykernel', 'spyder',
-                         'spyder_kernels', 'reportlab', 'pypdf', 'jinja2'}
+                         'spyder_kernels', 'reportlab', 'pypdf', 'jinja2', 'h5py', 'structlog'}
         modules = [name for name in modules if name in quick_modules]
         command([prefix / 'bin/ffmpeg', '-version'], timeout=15)
+    provenance = python_acceptance_tools() if Path(sys.prefix).resolve() == prefix.resolve() else None
     for name in modules:
         item={'package':aliases.get(name,name).lower(),'module':name,'status':'PASS'}
         try:
-            importlib.import_module(name)
+            if provenance is None:
+                importlib.import_module(name)
+            else:
+                provenance.managed_import(name, prefix)
         except Exception as exc:
             item['status']='FAIL';imports.append(item)
             failure=AssertionError('Import failed: ' + name + ' (' + type(exc).__name__ + ')')

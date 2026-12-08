@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.6
+
+- Keep native Python user site-packages out of Science and isolate inherited Python environment variables during Micromamba activation, run and managed Spyder launches.
+- Preserve Python isolation in the Ubuntu Spyder shortcut when the login shell supplies a different Micromamba activation level.
+- Retain h5py and add structlog as an explicit conda-forge default. Verify resolved import origins, default and latest HDF5 formats, and structured JSON logging.
+- Preserve native package selection and record the Windows OpenCV Qt6 and HDF5 compatibility limit. [Verification and acceptance](docs/testing.md#096-verification)
+
 ## 0.9.5
 
 - Finalize the accepted 0.9.4 RC9 implementation as the stable 0.9.5 version. Existing installations retain their package requests, channels, constraints and ownership receipts.

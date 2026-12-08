@@ -4,13 +4,13 @@ Scientific Python Environment is a menu-driven frontend for Micromamba on Ubuntu
 
 **The installer serves the user, not the other way around.** You own your environment and control its ordinary package requests. Scientific Python handles its installer metadata and leaves package decisions to the native manager.
 
-**0.9.5 stable.** Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation, package changes or installer support updates. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. In **G — Graphical validation**, close each test window and record what you observed. Supported browsers open the synthetic examples in private profiles. [Current results](docs/testing.md#095-verification)
+**0.9.6 pending acceptance.** Niobium passed the local acceptance tests on Ubuntu 26.04 LTS. Native acceptance on Ubuntu 24.04 LTS and Windows 11 is pending. Review the native package plan before approving it, including any downgrades and removals. Quick Check runs after installation, package changes or installer support updates. **V — Validation** checks package payloads, scientific runtime and the Spyder desktop. On Windows, **V** prepares the optional CUDA host compiler when present and reports development checks separately from PyTorch GPU runtime. In **G — Graphical validation**, close each test window and record what you observed. Supported browsers open the synthetic examples in private profiles. [Current results](docs/testing.md#096-verification)
 
 [Ubuntu installation](docs/ubuntu-installation.md) · [Windows installation](docs/windows-installation.md) · [Package configuration and manual management](docs/configuration.md) · [Diagnostics and recovery](docs/package-recovery.md) · [Architecture](docs/architecture.md)
 
 ## Quick start
 
-Download **Code → Download ZIP** from the project's GitHub page, or use a versioned installer ZIP. Keep the platform directory and its sibling `shared/` together. Start with a trusted source copy. The local SHA-256 manifests check consistency with that copy.
+On GitHub, choose **Code → Download ZIP** to get both installers, or use a platform installer ZIP with its matching SHA-256 file. Keep the selected platform directory and its sibling `shared/` together. The bundled manifests verify the installer files.
 
 ### Ubuntu 24.04 or 26.04 LTS (x86-64)
 
@@ -18,6 +18,8 @@ Download **Code → Download ZIP** from the project's GitHub page, or use a vers
 2. Run `bash linux/00-menu.sh`.
 3. Choose **1 — Install/update Scientific Python**, select a layout and review the native package plan. A new Recommended installation uses `~/micromamba`. Choose **Existing** to reuse a root and executable.
 4. Open **Scientific Python - Spyder** from the application menu or run `science-spyder` in a new terminal.
+
+![Scientific Python 0.9.6 Ubuntu installer main menu](docs/screenshots/ubuntu-main-menu.png)
 
 ### Windows 11 (x64)
 
@@ -33,15 +35,15 @@ The Home prefix is usually `%USERPROFILE%\micromamba\envs\science`. Safe uses a 
 | Work | Examples |
 |---|---|
 | Scientific computing | NumPy, SciPy, SymPy, Numba, Pint, uncertainties |
-| Data analysis | pandas, Polars, Xarray, Statsmodels, PyArrow, HDF5 and NetCDF tools |
+| Data analysis | pandas, Polars, Xarray, Statsmodels, PyArrow, h5py, HDF5 and NetCDF tools |
 | Scientific reporting | ReportLab, pypdf, Jinja2, Matplotlib PDF and self-contained Plotly HTML |
 | Visualization | Matplotlib, Seaborn, Plotly |
 | Machine learning | scikit-learn, XGBoost, SHAP, Optuna |
 | Images and video | OpenCV, scikit-image, Pillow, ImageIO, PyWavelets, FFmpeg |
-| Interactive development and testing | Spyder, JupyterLab, IPython, Hypothesis |
+| Interactive development and testing | Spyder, JupyterLab, IPython, Hypothesis, structlog |
 | Files and instruments | openpyxl, XlsxWriter, pyserial, ExifRead, Shapely |
 
-The [shared default configuration](shared/science-release.default.json) contains 45 direct requests. The foundation includes GIL-enabled Python 3.14, Spyder, OpenCV 5.1 or later with Qt6 and FFmpeg 9.x GPL. The supported version and build constraints are in the configuration. For PyTorch, select **No PyTorch**, **CPU** or **NVIDIA CUDA** on a fresh install or through **O — Configure optional packages and install/update**. See [CUDA compatibility](docs/configuration.md#optional-pytorch), [reporting examples](docs/scientific-reporting.md) and the optional [USB camera test](docs/camera-testing.md).
+The [shared default configuration](shared/science-release.default.json) contains 46 direct requests. The foundation includes GIL-enabled Python 3.14, Spyder, OpenCV 5.1 or later with Qt6 and FFmpeg 9.x GPL. The supported version and build constraints are in the configuration. For PyTorch, select **No PyTorch**, **CPU** or **NVIDIA CUDA** on a fresh install or through **O — Configure optional packages and install/update**. See [CUDA compatibility](docs/configuration.md#optional-pytorch), [reporting examples](docs/scientific-reporting.md) and the optional [USB camera test](docs/camera-testing.md).
 
 ## Customize and maintain Science
 
@@ -56,7 +58,7 @@ Choose **C — Configure scientific packages** to see the absolute path and open
 2. To stop requesting a package, delete its line. This preserves the installed package and any dependents. Use **C → Restore default package list** if you want the ordinary release defaults back.
 3. To uninstall an installed package, use `micromamba remove -r "<selected-micromamba-root>" -n science pandas` and review Micromamba's removal plan. Close Science kernels before applying package changes.
 
-The installer handles Python and its ABI, Spyder and its kernel, OpenCV Qt6, FFmpeg GPL, the CPU Arrow selector, PyTorch and its CUDA toolchain separately. Use **O** for optional PyTorch. Update migrates saved ordinary requests automatically and preserves custom additions, omissions, channels and constraints. For ordinary package changes, edit `packages.txt`. Independent Micromamba and pip additions remain supported. [Configuration and package management](docs/configuration.md)
+The installer handles Python and its ABI, Spyder and its kernel, OpenCV Qt6, FFmpeg GPL, the CPU Arrow selector, PyTorch and its CUDA toolchain separately. Use **O** for optional PyTorch. Update migrates saved ordinary requests automatically and preserves custom additions, omissions, channels and constraints. For ordinary package changes, edit `packages.txt`. Use conda-forge for dependencies. A pip exception requires separate review and approval. See [Python isolation](docs/python-isolation.md). [Configuration and package management](docs/configuration.md)
 
 Run **Diagnostics** after a failed or interrupted installation. **Remove Science environment** targets the selected prefix and its managed launchers, including a recognized interrupted fresh installation. Other environments can share the same executable and root. **Total Remove** is a separate, explicitly confirmed whole-directory operation. See the [recovery guide](docs/package-recovery.md) and [known limitations](docs/known-limitations.md).
 

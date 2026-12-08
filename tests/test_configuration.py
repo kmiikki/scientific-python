@@ -35,13 +35,29 @@ class ConfigurationTests(unittest.TestCase):
                 if case['valid']:config.validate(config.read_json(path),ROOT/'linux')
                 else:
                     with self.assertRaises(config.ConfigError):config.validate(config.read_json(path),ROOT/'linux')
-    def test_45_approved_defaults_and_no_optional_packages(self):
+    def test_46_approved_defaults_and_no_optional_packages(self):
         value=config.defaults(ROOT/'linux');names={config.spec_name(x) for x in value['ScientificPackages']}
-        self.assertEqual(len(names),45)
+        self.assertEqual(len(names),46)
         self.assertTrue({'shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2'}<=names)
         self.assertFalse({'pytorch','torchvision','lightgbm','pingouin','simplecv'}&names)
         legacy=set(config.read_json(FIXTURES/'linux-legacy.json')['ScientificPackages'])
-        self.assertEqual(names, legacy | {'python','python_abi','spyder','apache-arrow-proc','opencv','ffmpeg','shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2'})
+        self.assertEqual(names, legacy | {'python','python_abi','spyder','apache-arrow-proc','opencv','ffmpeg','shap','pywavelets','optuna','plotly','hypothesis','polars','xgboost','reportlab','pypdf','jinja2','structlog'})
+    def test_science_data_defaults_keep_ordinary_omissions_and_comments(self):
+        active=self.work/'science-release.json'
+        config.initialize(ROOT/'linux',path=active)
+        config.prepare_package_list(ROOT/'linux',active)
+        listed=config.package_list(active)
+        original=b'# user selections\r\nnumpy>=2.2\r\nh5py>=3.15'
+        listed.write_bytes(original)
+        config.offer_data_defaults(ROOT/'linux',active,True,lambda _:'no')
+        self.assertEqual(listed.read_bytes(),original)
+        config.offer_data_defaults(ROOT/'linux',active,True,lambda _:'yes')
+        self.assertEqual(listed.read_bytes(),original+b'\r\nstructlog\r\n')
+        config.offer_data_defaults(ROOT/'linux',active,True,lambda _:self.fail('Repeated offer'))
+        self.assertEqual(listed.read_bytes(),original+b'\r\nstructlog\r\n')
+        listed.write_bytes(b'# both omitted\nnumpy>=2.2\n')
+        config.offer_data_defaults(ROOT/'linux',active,True,lambda _:'yes')
+        self.assertEqual(listed.read_bytes(),b'# both omitted\nnumpy>=2.2\nh5py\nstructlog\n')
     def test_linux_migration_preserves_preferences_and_backup(self):
         legacy=config.read_json(FIXTURES/'linux-legacy.json')
         legacy['ScientificPackages'].remove('seaborn');legacy['ScientificPackages'].remove('numpy')
@@ -91,7 +107,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_clean_initialization(self):
         active=self.work/'config/science-release.json'
-        self.assertEqual(len(config.initialize(ROOT/'linux',root=self.work/'new-root',path=active)['ScientificPackages']),45)
+        self.assertEqual(len(config.initialize(ROOT/'linux',root=self.work/'new-root',path=active)['ScientificPackages']),46)
     def test_unknown_legacy_format_never_overwrites(self):
         source=self.work/'old.json';data=b'{"Python":"3.14"}';source.write_bytes(data)
         active=self.work/'config/science-release.json'
